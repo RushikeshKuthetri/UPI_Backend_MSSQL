@@ -1,0 +1,48 @@
+2026-06-18T09:15:00.438Z : ERROR: Invalid object name 'Users'.
+RequestError: Invalid object name 'Users'.
+    at handleError (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\mssql\lib\tedious\request.js:411:15)
+    at Connection.emit (node:events:519:28)
+    at Connection.emit (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\connection.js:1013:18)
+    at RequestTokenHandler.onErrorMessage (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\token\handler.js:285:21)
+    at Readable.<anonymous> (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\token\token-stream-parser.js:19:33)
+    at Readable.emit (node:events:519:28)
+    at addChunk (node:internal/streams/readable:559:12)
+    at readableAddChunkPushObjectMode (node:internal/streams/readable:536:3)
+    at Readable.push (node:internal/streams/readable:391:5)
+    at nextAsync (node:internal/streams/from:194:22)
+2026-06-18T09:18:21.158Z : ERROR: Invalid object name 'Users'.
+RequestError: Invalid object name 'Users'.
+    at handleError (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\mssql\lib\tedious\request.js:411:15)
+    at Connection.emit (node:events:519:28)
+    at Connection.emit (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\connection.js:1013:18)
+    at RequestTokenHandler.onErrorMessage (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\token\handler.js:285:21)
+    at Readable.<anonymous> (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\token\token-stream-parser.js:19:33)
+    at Readable.emit (node:events:519:28)
+    at addChunk (node:internal/streams/readable:559:12)
+    at readableAddChunkPushObjectMode (node:internal/streams/readable:536:3)
+    at Readable.push (node:internal/streams/readable:391:5)
+    at nextAsync (node:internal/streams/from:194:22)
+2026-06-18T09:20:24.740Z : ERROR: Invalid object name 'Users'.
+RequestError: Invalid object name 'Users'.
+    at handleError (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\mssql\lib\tedious\request.js:411:15)
+    at Connection.emit (node:events:519:28)
+    at Connection.emit (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\connection.js:1013:18)
+    at RequestTokenHandler.onErrorMessage (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\token\handler.js:285:21)
+    at Readable.<anonymous> (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\token\token-stream-parser.js:19:33)
+    at Readable.emit (node:events:519:28)
+    at addChunk (node:internal/streams/readable:559:12)
+    at readableAddChunkPushObjectMode (node:internal/streams/readable:536:3)
+    at Readable.push (node:internal/streams/readable:391:5)
+    at nextAsync (node:internal/streams/from:194:22)
+2026-06-18T09:24:11.925Z : ERROR: Invalid object name 'Users'.
+RequestError: Invalid object name 'Users'.
+    at handleError (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\mssql\lib\tedious\request.js:411:15)
+    at Connection.emit (node:events:519:28)
+    at Connection.emit (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\connection.js:1013:18)
+    at RequestTokenHandler.onErrorMessage (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\token\handler.js:285:21)
+    at Readable.<anonymous> (D:\Confedential\UPI UTCL\UPI_new\backend\node_modules\tedious\lib\token\token-stream-parser.js:19:33)
+    at Readable.emit (node:events:519:28)
+    at addChunk (node:internal/streams/readable:559:12)
+    at readableAddChunkPushObjectMode (node:internal/streams/readable:536:3)
+    at Readable.push (node:internal/streams/readable:391:5)
+    at nextAsync (node:internal/streams/from:194:22)
