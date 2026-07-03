@@ -118,20 +118,81 @@ async function saveBOMItem(req, res, next) {
 }
 
 // GET /api/update-bom/materials?plantCode=&line=&resource=
+// async function getMaterialsByResource(req, res, next) {
+//   try {
+//     const { plantCode, line, resource } = req.query;
+//     const params = [{ name: 'plant', type: sql.NVarChar, value: plantCode }];
+//     // let query = `
+    
+//     // SELECT DISTINCT Material, WorkCenter AS Resource, Line, PlantCode
+//     //              FROM ResourceMaterial WHERE PlantCode=@plant AND IsActive=1
+                 
+//     //              `;
+//     const query = `
+//     SELECT DISTINCT
+//         a.Material,
+//         a.WorkCenter AS Resource,
+//         a.PlantCode
+//     FROM ResourceMaterial a
+//     INNER JOIN POBOMMaster b
+//         ON a.PlantCode = b.WERKS
+//        AND a.WorkCenter = b.Resource
+//     WHERE a.PlantCode = @plant
+//       AND b.Line = @line
+//       AND b.Resource = @resource
+//     ORDER BY a.Material
+// `;
+//     if (line) {
+//       query += ' AND Line=@line'; params.push({ name: 'line', type: sql.NVarChar, value: line });
+//     }
+//     if (resource) {
+//       query += ' AND WorkCenter=@res'; params.push({ name: 'res', type: sql.NVarChar, value: resource });
+//     }
+//     res.json(await executeQuery(query, params));
+//   } catch (err) { 
+//     console.log(err)
+//     next(err); }
+// }
+
 async function getMaterialsByResource(req, res, next) {
   try {
     const { plantCode, line, resource } = req.query;
-    const params = [{ name: 'plant', type: sql.NVarChar, value: plantCode }];
-    let query = `SELECT DISTINCT Material, WorkCenter AS Resource, Line, PlantCode
-                 FROM ResourceMaterialMapping WHERE PlantCode=@plant AND IsActive=1`;
-    if (line) {
-      query += ' AND Line=@line'; params.push({ name: 'line', type: sql.NVarChar, value: line });
+
+    if (!plantCode || !line || !resource) {
+      return res.status(400).json({
+        message: "plantCode, line and resource are required."
+      });
     }
-    if (resource) {
-      query += ' AND WorkCenter=@res'; params.push({ name: 'res', type: sql.NVarChar, value: resource });
-    }
-    res.json(await executeQuery(query, params));
-  } catch (err) { next(err); }
+
+    const params = [
+      { name: "plant", type: sql.NVarChar, value: plantCode },
+      { name: "line", type: sql.NVarChar, value: line },
+      { name: "resource", type: sql.NVarChar, value: resource }
+    ];
+
+    const query = `
+      SELECT DISTINCT
+          a.Material,
+          a.WorkCenter AS Resource,
+          a.PlantCode
+      FROM ResourceMaterial a
+      INNER JOIN POBOMMaster b
+          ON a.PlantCode = b.WERKS
+         AND a.WorkCenter = b.Resource
+      WHERE a.PlantCode = @plant
+        AND b.Line = @line
+        AND b.Resource = @resource
+      ORDER BY a.Material
+    `;
+
+    const data = await executeQuery(query, params);
+
+    res.status(200).json(data);
+
+  } catch (err) {
+    console.error("getMaterialsByResource Error:", err);
+    next(err);
+  }
 }
 
 module.exports = { list, checkExists, updateVisibility, saveBOMItem, getMaterialsByResource };

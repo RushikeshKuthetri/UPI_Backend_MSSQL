@@ -11,18 +11,38 @@ async function list(req, res, next) {
     const { plantCode, postingDate, fromDate, toDate, line, clusterCode } = req.query;
     // Support single postingDate (new UI) or legacy fromDate/toDate
     const effectiveFrom = postingDate || fromDate;
-    const effectiveTo   = postingDate || toDate;
+    const effectiveTo = postingDate || toDate;
     const params = [];
-    let query = `SELECT s.*, p.PlantName AS WERKSText, u.UnitName AS LineText,
-                        r.Description AS ResourceText, st.Descr AS StoppageTypeText,
-                        rs.GRDTX AS StoppageReasonText, s.GRUND AS RouteCauseForStoppage
-                 FROM StoppageAlert s
-                 LEFT JOIN Plants p ON s.WERKS = p.PlantCode
-                 LEFT JOIN UnitMaster u ON s.Line = u.UnitCode AND s.WERKS = u.PlantCode
-                 LEFT JOIN ResourceMaster r ON s.ARBPL = r.ResourceCode AND s.WERKS = r.PlantCode
-                 LEFT JOIN StoppageType st ON s.StoppageType = st.StoppageType1
-                 LEFT JOIN ReasonMaster rs ON s.GRUND = rs.GRUND AND s.WERKS = rs.PlantCode
-                 WHERE 1=1`;
+    let query = ` SELECT
+          s.*,
+          p.PlantName AS WERKSText,
+          u.UnitName AS LineText,
+          r.Description AS ResourceText,
+          st.Descr AS StoppageTypeText,
+          rs.GRDTX AS StoppageReasonText,
+          s.RouteCauseForStoppage
+      FROM StoppageAlert s
+
+      LEFT JOIN Plants p
+          ON s.WERKS = p.PlantCode
+
+      LEFT JOIN Unit u
+          ON s.Line = u.UnitCode
+         AND s.WERKS = u.PlantCode
+
+      LEFT JOIN ResourceMst r
+          ON s.ARBPL = r.ResourceCode
+         AND s.WERKS = r.PlantCode
+         AND s.Line = r.Line
+
+      LEFT JOIN StoppageType st
+          ON s.StoppageType = st.StoppageType
+
+      LEFT JOIN ReasonMaster rs
+          ON s.GRUND = rs.GRUND
+         AND s.WERKS = rs.WERKS
+
+      WHERE 1 = 1`;
 
     if (plantCode) {
       query += ' AND s.WERKS=@plant';
@@ -50,7 +70,8 @@ async function list(req, res, next) {
     res.json(data);
   } catch (err) {
     console.log(err)
-    next(err); }
+    next(err);
+  }
 }
 
 async function updateStoppageData(req, res, next) {
@@ -163,11 +184,11 @@ async function triggerEmail(data, user) {
 
     // Determine condition band (mirrors C# switch)
     const bands = {
-      CMML:  [{ max: 4, label: 'Expected Stoppage 0-4 hrs' }, { max: 8, label: 'Expected Stoppage 4-8 hrs' }, { label: 'Expected Stoppage > 8 hrs' }],
-      CLML:  [{ max: 8, label: 'Expected Stoppage 0-8 hrs' }, { max: 16, label: 'Expected Stoppage 8-16 hrs' }, { label: 'Expected Stoppage > 16 hrs' }],
-      RAML:  [{ max: 5, label: 'Expected Stoppage 0-5 hrs' }, { max: 10, label: 'Expected Stoppage 5-10 hrs' }, { label: 'Expected Stoppage > 10 hrs' }],
-      KILN:  [{ max: 3, label: 'Expected Stoppage 0-3 hrs' }, { max: 5, label: 'Expected Stoppage 3-5 hrs' }, { label: 'Expected Stoppage > 5 hrs' }],
-      TPP:   [{ max: 3, label: 'Expected Stoppage 0-3 hrs' }, { max: 8, label: 'Expected Stoppage 3-8 hrs' }, { label: 'Expected Stoppage > 8 hrs' }],
+      CMML: [{ max: 4, label: 'Expected Stoppage 0-4 hrs' }, { max: 8, label: 'Expected Stoppage 4-8 hrs' }, { label: 'Expected Stoppage > 8 hrs' }],
+      CLML: [{ max: 8, label: 'Expected Stoppage 0-8 hrs' }, { max: 16, label: 'Expected Stoppage 8-16 hrs' }, { label: 'Expected Stoppage > 16 hrs' }],
+      RAML: [{ max: 5, label: 'Expected Stoppage 0-5 hrs' }, { max: 10, label: 'Expected Stoppage 5-10 hrs' }, { label: 'Expected Stoppage > 10 hrs' }],
+      KILN: [{ max: 3, label: 'Expected Stoppage 0-3 hrs' }, { max: 5, label: 'Expected Stoppage 3-5 hrs' }, { label: 'Expected Stoppage > 5 hrs' }],
+      TPP: [{ max: 3, label: 'Expected Stoppage 0-3 hrs' }, { max: 8, label: 'Expected Stoppage 3-8 hrs' }, { label: 'Expected Stoppage > 8 hrs' }],
     };
     const typeBands = bands[resourceType];
     if (!typeBands) return;

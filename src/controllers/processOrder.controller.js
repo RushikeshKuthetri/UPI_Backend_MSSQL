@@ -30,7 +30,7 @@ async function list(req, res, next) {
   try {
     const { plantCode, startDate, endDate, page = 1, limit = 50 } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
-    let query = `SELECT * FROM ProcessOrderConfirmData WHERE IsActive = 1`;
+    let query = `SELECT * FROM POConfirmData WHERE IsActive = 1`;
     const params = [];
     if (plantCode) {
       query += ' AND WERKS = @plantCode';

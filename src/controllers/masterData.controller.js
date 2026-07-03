@@ -7,7 +7,7 @@ const { executeQuery, sql } = require('../services/db.service');
 async function getResources(req, res, next) {
   try {
     const { plantCode, line } = req.query;
-    let query = `SELECT ResourceCode, Description, ResourceType, Line, PlantCode FROM ResourceMaster WHERE IsActive=1`;
+    let query = `SELECT ResourceCode, Description, ResourceType, Line, PlantCode FROM ResourceMst WHERE IsActive=1`;
     const params = [];
     if (plantCode) {
       query += ' AND PlantCode=@plant'; params.push({ name: 'plant', type: sql.NVarChar, value: plantCode });
@@ -24,7 +24,7 @@ async function getMaterials(req, res, next) {
   try {
     const { plantCode } = req.query;
     const params = [];
-    let query = `SELECT DISTINCT Material, WorkCenter FROM ResourceMaterialMapping WHERE IsActive=1`;
+    let query = `SELECT DISTINCT Material, WorkCenter FROM ResourceMaterial WHERE IsActive=1`;
     if (plantCode) {
       query += ' AND PlantCode=@plant'; params.push({ name: 'plant', type: sql.NVarChar, value: plantCode });
     }
@@ -36,7 +36,7 @@ async function getLines(req, res, next) {
   try {
     const { plantCode } = req.query;
     const params = [];
-    let query = `SELECT UnitCode, UnitName, PlantCode FROM UnitMaster WHERE IsActive=1`;
+    let query = `SELECT UnitCode, UnitName, PlantCode FROM Unit WHERE IsActive=1`;
     if (plantCode) {
       query += ' AND PlantCode=@plant'; params.push({ name: 'plant', type: sql.NVarChar, value: plantCode });
     }
