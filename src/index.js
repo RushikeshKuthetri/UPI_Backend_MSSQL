@@ -18,6 +18,10 @@ const stoppageAlertRoutes = require('./routes/stoppageAlert.routes');
 const masterDataRoutes = require('./routes/masterData.routes');
 const updateBOMRoutes = require('./routes/updateBOM.routes');
 const processOrderReversalRoutes = require('./routes/processOrderReversal.routes');
+const businessUnitRoutes = require('./routes/businessUnit.routes');
+const plantDetailsRoutes = require('./routes/plantDetails.routes');
+const roleRoutes = require('./routes/role.routes');
+const roleMenuRoutes = require('./routes/roleMenu.routes');
 const errorHandler = require('./middleware/errorHandler');
 const { getPool, getDbStatus } = require('./config/database');
 const { registerSchedulers } = require('./schedulers');
@@ -54,6 +58,10 @@ app.use('/api/master', masterDataRoutes);
 app.use('/api/update-bom', updateBOMRoutes);
 app.use('/api/po-reversal', processOrderReversalRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/business-units', businessUnitRoutes);
+app.use('/api/plant-details', plantDetailsRoutes);
+app.use('/api/roles', roleRoutes);
+app.use('/api/role-menu', roleMenuRoutes);
 
 // Health + DB status endpoint
 app.get('/health', (req, res) => {

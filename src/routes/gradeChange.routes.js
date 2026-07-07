@@ -22,7 +22,7 @@ router.put('/update',            authenticate, ctrl.updateRecord);
 router.post('/merge',            authenticate, ctrl.merge);
 router.post('/send-to-sap',      authenticate, ctrl.sendToSAP);
 router.post('/run-af-job',       authenticate, ctrl.runAfJob);
-router.post('/manual',           authenticate, ctrl.createManual);
+router.post('/manual',           authenticate, ctrl.createManual); 
 router.post('/upload',           authenticate, upload.single('file'), ctrl.uploadExcel);
 
 module.exports = router;

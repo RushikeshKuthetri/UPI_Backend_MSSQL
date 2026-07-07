@@ -70,8 +70,8 @@ async function saveBOMItem(req, res, next) {
 
     // Insert into POBOMMaster
     await executeQuery(
-      `INSERT INTO POBOMMaster(WERKS, Resource, Material, Line, Goods, WeighFeeder, Constant, CreatedOn, CreatedBy)
-       VALUES(@plant, @res, @mat, @line, @goods, @wf, 0, @now, @user)`,
+      `INSERT INTO POBOMMaster(WERKS, Resource, Material, Line, Goods, WeighFeeder, Constant, IsVisible, IsBaseMaterial, CreatedOn, CreatedBy)
+       VALUES(@plant, @res, @mat, @line, @goods, @wf, 0, 1, 0, @now, @user)`,
       [
         { name: 'plant', type: sql.NVarChar, value: WERKS },
         { name: 'res', type: sql.NVarChar, value: Resource },
@@ -123,10 +123,10 @@ async function saveBOMItem(req, res, next) {
 //     const { plantCode, line, resource } = req.query;
 //     const params = [{ name: 'plant', type: sql.NVarChar, value: plantCode }];
 //     // let query = `
-    
+
 //     // SELECT DISTINCT Material, WorkCenter AS Resource, Line, PlantCode
 //     //              FROM ResourceMaterial WHERE PlantCode=@plant AND IsActive=1
-                 
+
 //     //              `;
 //     const query = `
 //     SELECT DISTINCT

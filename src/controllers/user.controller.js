@@ -3,8 +3,11 @@ const { executeQuery, sql } = require('../services/db.service');
 // ─── CREATE USER ─────────────────────────────────────────────────────────────
 async function createUser(req, res, next) {
   try {
-    const { UserName, FirstName, LastName, Email, PhNumber, Password = '', roleIds = [], plantCodes = [] } = req.body;
-    if (!UserName || !FirstName) return res.status(400).json({ message: 'Username and FirstName required' });
+    const { UserName, FirstName, LastName, Email, EmailId, EmployeeId, PhNumber, Password = '', roleIds = [], plantCodes = [] } = req.body;
+    if (!UserName) return res.status(400).json({ message: 'Username required' });
+
+    const finalFirstName = FirstName || EmployeeId || '';
+    const finalEmail = Email || EmailId || '';
 
     const result = await executeQuery(
       `INSERT INTO UserDetails(UserName, Password, FirstName, LastName, Email, PhNumber, IsActive, CreatedOn, CreatedBy)
@@ -13,9 +16,9 @@ async function createUser(req, res, next) {
       [
         { name: 'user',      type: sql.NVarChar, value: UserName },
         { name: 'pwd',       type: sql.NVarChar, value: Password },
-        { name: 'firstName', type: sql.NVarChar, value: FirstName },
+        { name: 'firstName', type: sql.NVarChar, value: finalFirstName },
         { name: 'lastName',  type: sql.NVarChar, value: LastName || '' },
-        { name: 'email',     type: sql.NVarChar, value: Email || '' },
+        { name: 'email',     type: sql.NVarChar, value: finalEmail },
         { name: 'phone',     type: sql.NVarChar, value: PhNumber || '' },
         { name: 'createdBy', type: sql.NVarChar, value: 'Admin' },
       ]
@@ -24,13 +27,13 @@ async function createUser(req, res, next) {
     if (userId) {
       for (const roleId of roleIds) {
         await executeQuery(
-          `INSERT INTO UserDetailsRoles(UserDetailsId, RoleId, CreatedOn, CreatedBy) VALUES(@uid, @rid, GETDATE(), 'Admin')`,
+          `INSERT INTO UserDetailsRoles(UserDetailsId, RoleId, IsActive, CreatedOn, CreatedBy) VALUES(@uid, @rid, 1, GETDATE(), 'Admin')`,
           [{ name: 'uid', type: sql.Int, value: userId }, { name: 'rid', type: sql.Int, value: parseInt(roleId) }]
         );
       }
       for (const plantCode of plantCodes) {
         await executeQuery(
-          `INSERT INTO UserDetailsPlants(UserDetailsId, PlantCode, CreatedOn, CreatedBy) VALUES(@uid, @plant, GETDATE(), 'Admin')`,
+          `INSERT INTO UserDetailsPlants(UserDetailsId, PlantCode, IsActive, CreatedOn, CreatedBy) VALUES(@uid, @plant, 1, GETDATE(), 'Admin')`,
           [{ name: 'uid', type: sql.Int, value: userId }, { name: 'plant', type: sql.NVarChar, value: plantCode }]
         );
       }
@@ -43,13 +46,16 @@ async function createUser(req, res, next) {
 async function updateUser(req, res, next) {
   try {
     const { id } = req.params;
-    const { FirstName, LastName, Email, PhNumber, IsActive, Password, roleIds, plantCodes } = req.body;
+    const { FirstName, LastName, Email, EmailId, EmployeeId, PhNumber, IsActive, Password, roleIds, plantCodes } = req.body;
     const uid = parseInt(id);
 
+    const finalFirstName = FirstName || EmployeeId || '';
+    const finalEmail = Email || EmailId || '';
+
     const params = [
-      { name: 'firstName', type: sql.NVarChar, value: FirstName || '' },
+      { name: 'firstName', type: sql.NVarChar, value: finalFirstName },
       { name: 'lastName',  type: sql.NVarChar, value: LastName || '' },
-      { name: 'email',     type: sql.NVarChar, value: Email || '' },
+      { name: 'email',     type: sql.NVarChar, value: finalEmail },
       { name: 'phone',     type: sql.NVarChar, value: PhNumber || '' },
       { name: 'active',    type: sql.Bit,      value: IsActive !== undefined ? IsActive : true },
       { name: 'uid',       type: sql.Int,      value: uid },
@@ -68,7 +74,7 @@ async function updateUser(req, res, next) {
       await executeQuery(`DELETE FROM UserDetailsRoles WHERE UserDetailsId=@uid`, [{ name: 'uid', type: sql.Int, value: uid }]);
       for (const roleId of roleIds) {
         await executeQuery(
-          `INSERT INTO UserDetailsRoles(UserDetailsId, RoleId, CreatedOn, CreatedBy) VALUES(@uid, @rid, GETDATE(), 'Admin')`,
+          `INSERT INTO UserDetailsRoles(UserDetailsId, RoleId, IsActive, CreatedOn, CreatedBy) VALUES(@uid, @rid, 1, GETDATE(), 'Admin')`,
           [{ name: 'uid', type: sql.Int, value: uid }, { name: 'rid', type: sql.Int, value: parseInt(roleId) }]
         );
       }
@@ -77,7 +83,7 @@ async function updateUser(req, res, next) {
       await executeQuery(`DELETE FROM UserDetailsPlants WHERE UserDetailsId=@uid`, [{ name: 'uid', type: sql.Int, value: uid }]);
       for (const pc of plantCodes) {
         await executeQuery(
-          `INSERT INTO UserDetailsPlants(UserDetailsId, PlantCode, CreatedOn, CreatedBy) VALUES(@uid, @plant, GETDATE(), 'Admin')`,
+          `INSERT INTO UserDetailsPlants(UserDetailsId, PlantCode, IsActive, CreatedOn, CreatedBy) VALUES(@uid, @plant, 1, GETDATE(), 'Admin')`,
           [{ name: 'uid', type: sql.Int, value: uid }, { name: 'plant', type: sql.NVarChar, value: pc }]
         );
       }

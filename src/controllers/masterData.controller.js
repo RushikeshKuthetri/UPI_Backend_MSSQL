@@ -51,7 +51,7 @@ async function getReasons(req, res, next) {
     const params = [];
     let query = `SELECT GRUND, GRDTX FROM ReasonMaster WHERE IsActive=1`;
     if (plantCode) {
-      query += ' AND PlantCode=@plant'; params.push({ name: 'plant', type: sql.NVarChar, value: plantCode });
+      query += ' AND WERKS=@plant'; params.push({ name: 'plant', type: sql.NVarChar, value: plantCode });
     }
     query += ' ORDER BY GRDTX';
     res.json(await executeQuery(query, params));

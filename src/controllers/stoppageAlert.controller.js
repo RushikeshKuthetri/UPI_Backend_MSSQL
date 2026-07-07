@@ -79,7 +79,7 @@ async function updateStoppageData(req, res, next) {
     const { WERKS, Resource, PostingDate, StartTime, StopTime, Duration, Material, Type, Reason, Department, Equipment, Remarks, Line } = req.body;
     const updatedBy = req.user?.username || 'User';
     await executeQuery(
-      `UPDATE StoppageAlertData SET
+      `UPDATE StoppageAlert SET
          ARBPL=@resource, StoppageType=@type, GRUND=@reason,
          EQUNR=@equip, Remarks=@remarks, ModifiedBy=@user, ModifiedOn=GETDATE()
        WHERE WERKS=@plant AND ARBPL=@resource AND Line=@line`,
@@ -109,16 +109,37 @@ async function saveStoppageAlert(req, res, next) {
     } = req.body;
     const user = req.user?.username || 'User';
 
-    // Upsert into StoppageAlertData
+    // Upsert into StoppageAlert
     const isNew = !ID || ID === '0';
     if (isNew) {
+      // Check for duplicates before insert (matching C# behavior)
+      const duplicateCheck = await executeQuery(
+        `SELECT TOP 1 ID FROM StoppageAlert WHERE WERKS=@plant AND ARBPL=@res AND CAST(StopDate as DATE)=CAST(@stopDate as DATE) AND StopTime=@stopTime`,
+        [
+          { name: 'plant', type: sql.NVarChar, value: WERKS },
+          { name: 'res', type: sql.NVarChar, value: Resource },
+          { name: 'stopDate', type: sql.DateTime, value: new Date(StopDate) },
+          { name: 'stopTime', type: sql.NVarChar, value: StopTime },
+        ]
+      );
+      if (duplicateCheck.length > 0) {
+        return res.status(400).json({ success: false, message: 'Duplicate record found' });
+      }
+
+      const clusterResult = await executeQuery(
+        `SELECT TOP 1 ClusterCode FROM PlantClusterMapping WHERE PlantCode = @plant`,
+        [{ name: 'plant', type: sql.NVarChar, value: WERKS }]
+      );
+      const clusterCode = clusterResult[0]?.ClusterCode || '';
+
       await executeQuery(
-        `INSERT INTO StoppageAlertData(WERKS,Line,ARBPL,StopDate,StopTime,ExpectedDowntime,
-           ExpectedDowntimeDays,BreakdownFIR,ReasonForStoppage,StockPosition,StockPositionQty,
+        `INSERT INTO StoppageAlert(ClusterCode,WERKS,Line,ARBPL,StopDate,StopTime,ExpectedDowntime,
+           ExpectedDowntimeDays,BreakdownFIR,StoppageReason,StockPosition,StockPositionQty,
            StoppageType,ImpactOnDispatched,CreatedBy,CreatedOn)
-         VALUES(@plant,@line,@res,@stopDate,@stopTime,@expDT,@expDTDays,@fir,@reason,
+         VALUES(@cluster,@plant,@line,@res,@stopDate,@stopTime,@expDT,@expDTDays,@fir,@reason,
                 @stock,@stockQty,@type,@impact,@user,GETDATE())`,
         [
+          { name: 'cluster', type: sql.NVarChar, value: clusterCode },
           { name: 'plant', type: sql.NVarChar, value: WERKS },
           { name: 'line', type: sql.NVarChar, value: Line },
           { name: 'res', type: sql.NVarChar, value: Resource },
@@ -137,18 +158,25 @@ async function saveStoppageAlert(req, res, next) {
       );
     } else {
       await executeQuery(
-        `UPDATE StoppageAlertData SET
-           StartDate=@startDate, StartTime=@startTime, ActualDowntime=@actDT,
-           ActualDowntimeDays=@actDTDays, RootCauseForStoppage=@rootCause,
+        `UPDATE StoppageAlert SET
+           StoppageReason=@reason, BreakdownFIR=@fir, StartDate=@startDate,
+           StartTime=@startTime, ActualDowntime=@actDT, ActualDowntimeDays=@actDTDays,
+           RouteCauseForStoppage=@rootCause, StockPosition=@stock,
+           StoppageType=@type, ImpactOnDispatched=@impact,
            ModifiedBy=@user, ModifiedOn=GETDATE()
          WHERE ID=@id`,
         [
           { name: 'id', type: sql.Int, value: parseInt(ID) },
+          { name: 'reason', type: sql.NVarChar, value: ReasonForStoppage || '' },
+          { name: 'fir', type: sql.NVarChar, value: BreakdownFIR || '' },
           { name: 'startDate', type: sql.DateTime, value: new Date(StartDate) },
-          { name: 'startTime', type: sql.NVarChar, value: StartTime },
-          { name: 'actDT', type: sql.NVarChar, value: ActualDowntime },
+          { name: 'startTime', type: sql.NVarChar, value: StartTime || '' },
+          { name: 'actDT', type: sql.NVarChar, value: ActualDowntime || '' },
           { name: 'actDTDays', type: sql.NVarChar, value: ActualDowntimeDays || '0' },
           { name: 'rootCause', type: sql.NVarChar, value: RootCauseForStoppage || '' },
+          { name: 'stock', type: sql.NVarChar, value: StockPosition || '' },
+          { name: 'type', type: sql.NVarChar, value: StoppageType || '' },
+          { name: 'impact', type: sql.NVarChar, value: ImpactOnDispatched || '' },
           { name: 'user', type: sql.NVarChar, value: user },
         ]
       );
@@ -158,7 +186,9 @@ async function saveStoppageAlert(req, res, next) {
     await triggerEmail(req.body, user);
 
     res.json({ success: true, message: 'Stoppage alert saved' });
-  } catch (err) { next(err); }
+  } catch (err) { 
+    console.log(err);
+    next(err); }
 }
 
 async function triggerEmail(data, user) {
@@ -258,11 +288,13 @@ async function getLines(req, res, next) {
     const { plantCode } = req.query;
     if (!plantCode) return res.json([]);
     const data = await executeQuery(
-      `SELECT UnitCode, UnitName FROM UnitMaster WHERE PlantCode = @plant AND IsActive = 1 ORDER BY UnitCode`,
+      `SELECT UnitCode, UnitName FROM Unit WHERE PlantCode = @plant AND IsActive = 1 ORDER BY UnitCode`,
       [{ name: 'plant', type: sql.NVarChar, value: plantCode }]
     );
     res.json(data);
-  } catch (err) { next(err); }
+  } catch (err) { 
+    console.log(err);
+    next(err); }
 }
 
 async function getClusterByPlant(req, res, next) {

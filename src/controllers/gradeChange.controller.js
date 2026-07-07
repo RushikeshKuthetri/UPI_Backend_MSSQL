@@ -408,17 +408,7 @@ async function createManual(req, res, next) {
       CreatedBy: req.user?.username || 'Manual', CreatedOn: new Date(),
     }];
     const columns = [
-      { name: 'PlantCode',          type: sql.NVarChar(50) },
-      { name: 'ResourceCode',       type: sql.NVarChar(50) },
-      { name: 'PostingDate',        type: sql.DateTime },
-      { name: 'StartTime',          type: sql.NVarChar(20) },
-      { name: 'StopTime',           type: sql.NVarChar(20) },
-      { name: 'SerialNumberActual', type: sql.Int },
-      { name: 'Material',           type: sql.NVarChar(50) },
-      { name: 'Duration',           type: sql.NVarChar(20) },
-      { name: 'Line',               type: sql.NVarChar(50) },
-      { name: 'CreatedBy',          type: sql.NVarChar(50) },
-      { name: 'CreatedOn',          type: sql.DateTime },
+   
     ];
     await executeBulkSP('dbo.BulkUploadGradeChangeFromPlant', 'Data', null, rows, columns);
     res.status(200).json({ message: 'Grade change saved successfully' });
@@ -463,6 +453,8 @@ async function uploadExcel(req, res, next) {
     await executeBulkSP('dbo.BulkUploadGradeChangeExcelFromPlant', 'Data', null, rows, columns);
     res.json({ message: `${rows.length} records uploaded successfully` });
   } catch (err) {
+
+    console.log(err)
     next(err);
   }
 }
