@@ -1,4 +1,25 @@
 const { executeQuery, sql } = require('../services/db.service');
+// import nodemailer from 'nodemailer'; // Uncomment when SMTP is available
+
+// Helper to simulate sending an email to DH
+async function sendEmailToDH(moduleName, plantCode, fromDate, toDate, createdBy) {
+  try {
+    // let transporter = nodemailer.createTransport({ ... });
+    // await transporter.sendMail({ ... });
+    console.log(`\n========================================`);
+    console.log(`📧 EMAIL SENT TO DEPARTMENT HEAD (DH)`);
+    console.log(`========================================`);
+    console.log(`Subject: Manual Upload Request Pending Approval`);
+    console.log(`Message: A new manual upload request has been submitted by ${createdBy} for Plant ${plantCode}.`);
+    console.log(`Module: ${moduleName}`);
+    console.log(`Period: ${fromDate} to ${toDate}`);
+    console.log(`Please login to the portal to review and approve.`);
+    console.log(`========================================\n`);
+  } catch (err) {
+    console.error("Failed to send email to DH", err);
+  }
+}
+
 
 async function getRequests(req, res, next) {
   try {
@@ -54,6 +75,10 @@ async function sendRequest(req, res, next) {
         { name: 'reason', type: sql.NVarChar, value: Reason || '' },
       ]
     );
+
+    // Send Email to DH
+    await sendEmailToDH(ModuleName, PlantCode, FromDate, ToDate, createdBy);
+
     res.json({ message: 'Manual upload request submitted' });
   } catch (err) { next(err); }
 }
