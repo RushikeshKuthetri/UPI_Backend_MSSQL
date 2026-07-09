@@ -6,12 +6,12 @@ function authenticate(req, res, next) {
 
   const token = header.startsWith('Bearer ') ? header.slice(7) : header;
 
-  console.log('Token:', token); // Log the token for debugging
+  // console.log('Token:', token); // Log the token for debugging
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     req.user = decoded;
     next();
-  } catch {
+  } catch (err) {
      console.log("JWT Error:", err.message);
     return res.status(401).json({ message: 'Invalid or expired token' });
   }

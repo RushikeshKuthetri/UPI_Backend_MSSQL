@@ -7,6 +7,7 @@ router.get('/', ctrl.getRequests);
 router.get('/pending', ctrl.getPendingRequests);
 router.get('/check', ctrl.checkUploadEnabled);
 router.post('/request', ctrl.sendRequest);
-router.post('/approve', ctrl.approveRequest);
+router.post('/approve', ctrl.approveRequest); 
+router.post('/reject', ctrl.rejectRequest);
 
 module.exports = router;

@@ -266,11 +266,11 @@ async function splitRecord(req, res, next) {
            (WERKS, ARBPL, PostingDate, StartTime, StopTime, Duration,
             MATNR, StoppageType, GRUND, ABTNR, EQUNR, Line, Remarks,
             IsActive, IsManualEntry, IsAvailableGradeMaterial,
-            SerialNumber, SerialNumberActual, CreatedBy, CreatedOn)
+            SerialNumber, SerialNumberActual, IsTransferred, CreatedBy, CreatedOn)
          VALUES
            (@werks, @arbpl, CAST(@pd AS date), @st, @et, @dur,
             @matnr, @type, @grund, @abtnr, @equnr, @line, @remarks,
-            1, 1, 0, 0, 0, @createdBy, GETDATE())`,
+            1, 1, 0, 0, 0, 0, @createdBy, GETDATE())`,
         [
           { name: 'werks',     type: sql.NVarChar, value: WERKS },
           { name: 'arbpl',     type: sql.NVarChar, value: ARBPL },
@@ -292,6 +292,7 @@ async function splitRecord(req, res, next) {
 
     res.json({ message: `Record split into ${splits.length} entries successfully` });
   } catch (err) {
+    console.log(`Error splitting stoppage record: ${err.message}`);
     next(err);
   }
 }

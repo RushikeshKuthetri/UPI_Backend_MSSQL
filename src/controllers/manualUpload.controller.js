@@ -95,4 +95,24 @@ async function checkUploadEnabled(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { getRequests, getPendingRequests, sendRequest, approveRequest, checkUploadEnabled };
+async function rejectRequest(req, res, next) {
+  try {
+    const { PlantCode, ModuleName } = req.body;
+    const today = new Date().toISOString().split('T')[0];
+    const rejectedBy = req.user?.username || 'Admin';
+    await executeQuery(
+      `UPDATE ManualTable SET IsActive=0, IsApproved=0, IsFrmSH=0, EnbUpload=0,
+       ModifiedOn=@today, ModifiedBy=@user
+       WHERE ModuleName=@mod AND PlantCode LIKE @plant AND @today BETWEEN FromDate AND ToDate`,
+      [
+        { name: 'today', type: sql.Date, value: new Date(today) },
+        { name: 'user', type: sql.NVarChar, value: rejectedBy },
+        { name: 'mod', type: sql.NVarChar, value: ModuleName },
+        { name: 'plant', type: sql.NVarChar, value: `${PlantCode}%` },
+      ]
+    );
+    res.json({ message: 'Request rejected' });
+  } catch (err) { next(err); }
+}
+
+module.exports = { getRequests, getPendingRequests, sendRequest, approveRequest, checkUploadEnabled, rejectRequest };
