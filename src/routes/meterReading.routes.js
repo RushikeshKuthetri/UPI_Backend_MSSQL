@@ -8,5 +8,6 @@ const upload = multer({ storage: multer.memoryStorage() });
 router.get('/list', authenticate, ctrl.list);
 router.post('/manual', authenticate, ctrl.createManual);
 router.post('/upload', authenticate, upload.single('file'), ctrl.uploadExcel);
+router.post('/run-calculation', authenticate, ctrl.runCalculation);
 
 module.exports = router;

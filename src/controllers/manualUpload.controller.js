@@ -1,13 +1,13 @@
 const { executeQuery, sql } = require('../services/db.service');
 // import nodemailer from 'nodemailer'; // Uncomment when SMTP is available
 
-// Helper to simulate sending an email to DH
-async function sendEmailToDH(moduleName, plantCode, fromDate, toDate, createdBy) {
+// Helper to simulate sending an email to Admin
+async function sendEmailToAdmin(moduleName, plantCode, fromDate, toDate, createdBy) {
   try {
     // let transporter = nodemailer.createTransport({ ... });
     // await transporter.sendMail({ ... });
     console.log(`\n========================================`);
-    console.log(`📧 EMAIL SENT TO DEPARTMENT HEAD (DH)`);
+    console.log(`📧 EMAIL SENT TO ADMIN`);
     console.log(`========================================`);
     console.log(`Subject: Manual Upload Request Pending Approval`);
     console.log(`Message: A new manual upload request has been submitted by ${createdBy} for Plant ${plantCode}.`);
@@ -16,7 +16,7 @@ async function sendEmailToDH(moduleName, plantCode, fromDate, toDate, createdBy)
     console.log(`Please login to the portal to review and approve.`);
     console.log(`========================================\n`);
   } catch (err) {
-    console.error("Failed to send email to DH", err);
+    console.error("Failed to send email to Admin", err);
   }
 }
 
@@ -76,8 +76,8 @@ async function sendRequest(req, res, next) {
       ]
     );
 
-    // Send Email to DH
-    await sendEmailToDH(ModuleName, PlantCode, FromDate, ToDate, createdBy);
+    // Send Email to Admin
+    await sendEmailToAdmin(ModuleName, PlantCode, FromDate, ToDate, createdBy);
 
     res.json({ message: 'Manual upload request submitted' });
   } catch (err) { next(err); }
@@ -105,18 +105,21 @@ async function approveRequest(req, res, next) {
 
 async function checkUploadEnabled(req, res, next) {
   try {
-    const { moduleName, plantCode } = req.query;
-    const today = new Date().toISOString().split('T')[0];
+    const { moduleName, plantCode, date } = req.query;
+    if (!moduleName || !plantCode) return res.json({ enabled: false });
+
+    const targetDate = date ? new Date(date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+
     const result = await executeQuery(
       `SELECT EnbUpload FROM ManualTable
-       WHERE ModuleName=@mod AND PlantCode LIKE @plant AND IsApproved=1 AND @today BETWEEN FromDate AND ToDate`,
+       WHERE ModuleName=@mod AND PlantCode LIKE @plant AND LTRIM(RTRIM(IsApproved))='1' AND @targetDate BETWEEN CAST(FromDate AS DATE) AND CAST(ToDate AS DATE)`,
       [
         { name: 'mod', type: sql.NVarChar, value: moduleName },
         { name: 'plant', type: sql.NVarChar, value: `${plantCode}%` },
-        { name: 'today', type: sql.Date, value: new Date(today) },
+        { name: 'targetDate', type: sql.Date, value: new Date(targetDate) },
       ]
     );
-    res.json({ enabled: result.length > 0 && result[0].EnbUpload === 1 });
+    res.json({ enabled: result.length > 0 && String(result[0].EnbUpload).trim() === '1' });
   } catch (err) { next(err); }
 }
 

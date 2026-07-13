@@ -14,12 +14,12 @@ async function createUser(req, res, next) {
        OUTPUT INSERTED.Id
        VALUES(@user, @pwd, @firstName, @lastName, @email, @phone, 1, GETDATE(), @createdBy)`,
       [
-        { name: 'user',      type: sql.NVarChar, value: UserName },
-        { name: 'pwd',       type: sql.NVarChar, value: Password },
+        { name: 'user', type: sql.NVarChar, value: UserName },
+        { name: 'pwd', type: sql.NVarChar, value: Password },
         { name: 'firstName', type: sql.NVarChar, value: finalFirstName },
-        { name: 'lastName',  type: sql.NVarChar, value: LastName || '' },
-        { name: 'email',     type: sql.NVarChar, value: finalEmail },
-        { name: 'phone',     type: sql.NVarChar, value: PhNumber || '' },
+        { name: 'lastName', type: sql.NVarChar, value: LastName || '' },
+        { name: 'email', type: sql.NVarChar, value: finalEmail },
+        { name: 'phone', type: sql.NVarChar, value: PhNumber || '' },
         { name: 'createdBy', type: sql.NVarChar, value: 'Admin' },
       ]
     );
@@ -54,11 +54,11 @@ async function updateUser(req, res, next) {
 
     const params = [
       { name: 'firstName', type: sql.NVarChar, value: finalFirstName },
-      { name: 'lastName',  type: sql.NVarChar, value: LastName || '' },
-      { name: 'email',     type: sql.NVarChar, value: finalEmail },
-      { name: 'phone',     type: sql.NVarChar, value: PhNumber || '' },
-      { name: 'active',    type: sql.Bit,      value: IsActive !== undefined ? IsActive : true },
-      { name: 'uid',       type: sql.Int,      value: uid },
+      { name: 'lastName', type: sql.NVarChar, value: LastName || '' },
+      { name: 'email', type: sql.NVarChar, value: finalEmail },
+      { name: 'phone', type: sql.NVarChar, value: PhNumber || '' },
+      { name: 'active', type: sql.Bit, value: IsActive !== undefined ? IsActive : true },
+      { name: 'uid', type: sql.Int, value: uid },
     ];
     let setPwd = '';
     if (Password) {

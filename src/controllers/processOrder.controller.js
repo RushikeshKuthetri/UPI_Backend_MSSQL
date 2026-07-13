@@ -123,4 +123,210 @@ async function uploadExcel(req, res, next) {
   }
 }
 
-module.exports = { list, createManual, uploadExcel };
+async function getDetails(req, res, next) {
+  try {
+    const { plantCode, resource, material, postingDate } = req.query;
+
+    let query = `
+      SELECT 
+        Id,
+        Material, StorageLocation, MovementType, Batch, Quantity, 
+        UOM, ISOUOM, Goods AS Unit1, Goods AS ISOUnit1, 
+        WeighFeederValue AS CorrectWf, CMoisture AS Moist, 
+        WeighFeederValue AS FinalQuantity, Reason AS Remarks,
+        0 AS AvailableStock, 0 AS Correction, 0 AS QC
+      FROM POConfirmData 
+      WHERE IsActive=1 AND IsTransferred=0 AND IsReversal=0
+    `;
+    const params = [];
+
+    if (plantCode) {
+      query += ' AND WERKS=@plantCode';
+      params.push({ name: 'plantCode', type: sql.NVarChar, value: plantCode });
+    }
+    if (resource) {
+      query += ' AND Resource=@resource';
+      params.push({ name: 'resource', type: sql.NVarChar, value: resource });
+    }
+    if (material) {
+      query += ' AND Material=@material';
+      params.push({ name: 'material', type: sql.NVarChar, value: material });
+    }
+    if (postingDate) {
+      query += ' AND CAST(PostingDate AS DATE) = @postingDate';
+      params.push({ name: 'postingDate', type: sql.Date, value: new Date(postingDate) });
+    }
+
+    const data = await executeQuery(query, params);
+    
+    // Map to camelCase keys for the frontend
+    const mappedData = data.map((r, i) => ({
+      id: i + 1,
+      recordId: r.Id,
+      material: r.Material || '',
+      storageLocation: r.StorageLocation || '',
+      movtType: r.MovementType || '',
+      batch: r.Batch || '',
+      qc: r.QC || 0,
+      quantity: r.Quantity || 0,
+      correction: r.Correction || 0,
+      correctWf: r.CorrectWf || 0,
+      moist: r.Moist || 0,
+      finalQuantity: r.FinalQuantity || 0,
+      uom: r.UOM || '',
+      isoUom: r.ISOUOM || '',
+      unit1: r.Unit1 || '',
+      isoUnit1: r.ISOUnit1 || '',
+      availableStock: r.AvailableStock || 0,
+      remarks: r.Remarks || '',
+    }));
+
+    res.json({ data: mappedData });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function saveBomItem(req, res, next) {
+  try {
+    const { StorageLocation, Plant, BatchName, MovtTypeBom, Resource, Material, PostingDate, BOMName, Weighfeeder, line } = req.body;
+    const userName = req.user?.username || 'User';
+    const MovtType = parseInt(MovtTypeBom) || 0;
+    const PDate = new Date(PostingDate);
+
+    // 1. Insert into POConfirmData
+    const queryPOConfirm = `
+      INSERT INTO POConfirmData (
+        WERKS, Resource, Material, PostingDate, StorageLocation, UOM, ISOUOM, Unit1UOM, Unit1ISO,
+        ModifiedOn, ModifiedBy, Quantity, QCPercent, Moisture, CMoisture, Batch, MovementType,
+        ConfirmationText, Goods, IsReversal, IsManual, IsActive, IsTransferred, CreatedOn, CreatedBy,
+        WeighFeeder, WeighFeederValue, Verified, IsPercentInput, IsQuantityInput, OperatorString, Line, Correction, ReturnMaterial
+      ) VALUES (
+        @WERKS, @Resource, @Material, @PostingDate, @StorageLocation, 'MT', 'MT', 'MT', 'MT',
+        GETDATE(), @UserName, 0, 0, 0, 0, @Batch, @MovementType,
+        '', @Goods, 0, 1, 1, 0, GETDATE(), @UserName,
+        @WeighFeeder, 0, 0, 1, 1, '+', @Line, 0, ''
+      )
+    `;
+    const paramsPOConfirm = [
+      { name: 'WERKS', type: sql.NVarChar, value: Plant },
+      { name: 'Resource', type: sql.NVarChar, value: Resource },
+      { name: 'Material', type: sql.NVarChar, value: Material },
+      { name: 'PostingDate', type: sql.DateTime, value: PDate },
+      { name: 'StorageLocation', type: sql.NVarChar, value: StorageLocation },
+      { name: 'Batch', type: sql.NVarChar, value: BatchName },
+      { name: 'MovementType', type: sql.Int, value: MovtType },
+      { name: 'Goods', type: sql.NVarChar, value: BOMName },
+      { name: 'WeighFeeder', type: sql.NVarChar, value: Weighfeeder },
+      { name: 'Line', type: sql.NVarChar, value: line },
+      { name: 'UserName', type: sql.NVarChar, value: userName },
+    ];
+    await executeQuery(queryPOConfirm, paramsPOConfirm);
+
+    // 2. Insert into POBOMMaster
+    const queryPOBOM = `
+      INSERT INTO POBOMMaster (
+        WERKS, Resource, Material, CreatedOn, CreatedBy, Line, Constant, Goods, WeighFeeder, IsVisible, IsBaseMaterial
+      ) VALUES (
+        @WERKS, @Resource, @Material, GETDATE(), @UserName, @Line, 0, @Goods, @WeighFeeder, 1, 0
+      )
+    `;
+    const paramsPOBOM = [
+      { name: 'WERKS', type: sql.NVarChar, value: Plant },
+      { name: 'Resource', type: sql.NVarChar, value: Resource },
+      { name: 'Material', type: sql.NVarChar, value: Material },
+      { name: 'Line', type: sql.NVarChar, value: line },
+      { name: 'Goods', type: sql.NVarChar, value: BOMName },
+      { name: 'WeighFeeder', type: sql.NVarChar, value: Weighfeeder },
+      { name: 'UserName', type: sql.NVarChar, value: userName },
+    ];
+    await executeQuery(queryPOBOM, paramsPOBOM);
+
+    // 3. Insert into DPRPOTagMapping
+    const queryDPRPO = `
+      INSERT INTO DPRPOTagMapping (
+        WERKS, ARBPL_Resource, Line, MATNR_Material, Parent_Material, LGORT_StorageLoc,
+        CHARG_Batch, BWART_MovType, MEINS_UOM1, MEINS_UOM2, IsManualEntry, IsPercentInput,
+        IsQuantityInput, WeighFeeder, WeighFeederValue, TagName, OperatorString,
+        IsConversionFactor, ConversionFactor, ConversionOperator, IsActive, CreatedOn, CreatedBy
+      ) VALUES (
+        @WERKS, @Resource, @Line, @MATNR_Material, @Parent_Material, @LGORT_StorageLoc,
+        @CHARG_Batch, @BWART_MovType, 'MT', 'MT', 1, 1,
+        1, @WeighFeeder, 0, '', '+',
+        0, 0, '*', 1, GETDATE(), @UserName
+      )
+    `;
+    const paramsDPRPO = [
+      { name: 'WERKS', type: sql.NVarChar, value: Plant },
+      { name: 'Resource', type: sql.NVarChar, value: Resource },
+      { name: 'Line', type: sql.NVarChar, value: line },
+      { name: 'MATNR_Material', type: sql.NVarChar, value: BOMName },
+      { name: 'Parent_Material', type: sql.NVarChar, value: Material },
+      { name: 'LGORT_StorageLoc', type: sql.NVarChar, value: StorageLocation },
+      { name: 'CHARG_Batch', type: sql.NVarChar, value: BatchName },
+      { name: 'BWART_MovType', type: sql.Int, value: MovtType },
+      { name: 'WeighFeeder', type: sql.NVarChar, value: Weighfeeder },
+      { name: 'UserName', type: sql.NVarChar, value: userName },
+    ];
+    await executeQuery(queryDPRPO, paramsDPRPO);
+
+    res.json({ success: true, message: 'BOM Item added successfully' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function updateBomItem(req, res, next) {
+  try {
+    const { recordId, StorageLocation, Plant, BatchName, MovtTypeBom, Resource, Material, PostingDate, BOMName, Weighfeeder, line } = req.body;
+    const userName = req.user?.username || 'User';
+    const MovtType = parseInt(MovtTypeBom) || 0;
+    
+    if (!recordId) {
+      return res.status(400).json({ message: 'Record ID is required for update' });
+    }
+
+    const queryPOConfirm = `
+      UPDATE POConfirmData SET
+        WERKS = @WERKS,
+        Resource = @Resource,
+        Material = @Material,
+        StorageLocation = @StorageLocation,
+        Batch = @Batch,
+        MovementType = @MovementType,
+        Goods = @Goods,
+        WeighFeeder = @WeighFeeder,
+        Line = @Line,
+        ModifiedBy = @UserName,
+        ModifiedOn = GETDATE()
+      WHERE Id = @Id
+    `;
+    const paramsPOConfirm = [
+      { name: 'Id', type: sql.Int, value: recordId },
+      { name: 'WERKS', type: sql.NVarChar, value: Plant },
+      { name: 'Resource', type: sql.NVarChar, value: Resource },
+      { name: 'Material', type: sql.NVarChar, value: Material },
+      { name: 'StorageLocation', type: sql.NVarChar, value: StorageLocation },
+      { name: 'Batch', type: sql.NVarChar, value: BatchName },
+      { name: 'MovementType', type: sql.Int, value: MovtType },
+      { name: 'Goods', type: sql.NVarChar, value: BOMName },
+      { name: 'WeighFeeder', type: sql.NVarChar, value: Weighfeeder },
+      { name: 'Line', type: sql.NVarChar, value: line },
+      { name: 'UserName', type: sql.NVarChar, value: userName },
+    ];
+    await executeQuery(queryPOConfirm, paramsPOConfirm);
+
+    res.json({ message: 'BOM Item updated successfully' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = {
+  list,
+  createManual,
+  saveBomItem,
+  updateBomItem,
+  uploadExcel,
+  getDetails
+};

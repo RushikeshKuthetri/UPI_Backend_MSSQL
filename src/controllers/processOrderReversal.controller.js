@@ -40,24 +40,67 @@ async function listReversable(req, res, next) {
 }
 
 // POST /api/po-reversal/reverse  — reverse single PO record
+// async function reverseRecord(req, res, next) {
+//   try {
+//     const { Id, Reason } = req.body;
+//     const user = req.user?.username || 'User';
+//     await executeQuery(
+//       `UPDATE POConfirmData
+//        SET IsReversal=1, IsTransferred=0, SAPStatus=NULL, SAPMessage=NULL,
+//            ModifiedBy=@user, ModifiedOn=GETDATE(),
+//            ConfirmationText=COALESCE(ConfirmationText, '') + ' [REVERSED: ' + @reason + ']'
+//        WHERE Id=@id`,
+//       [
+//         { name: 'id', type: sql.Int, value: parseInt(Id) },
+//         { name: 'user', type: sql.NVarChar, value: user },
+//         { name: 'reason', type: sql.NVarChar, value: Reason || 'Manual reversal' },
+//       ]
+//     );
+    
+//     res.json({ success: true, message: 'Record reversed successfully' });
+//   } catch (err) { next(err); }
+// }
+
 async function reverseRecord(req, res, next) {
   try {
     const { Id, Reason } = req.body;
     const user = req.user?.username || 'User';
-    await executeQuery(
+
+    const result = await executeQuery(
       `UPDATE POConfirmData
-       SET IsReversal=1, IsTransferred=0, SAPStatus=NULL, SAPMessage=NULL,
-           ModifiedBy=@user, ModifiedOn=GETDATE(),
-           ConfirmationText=COALESCE(ConfirmationText, '') + ' [REVERSED: ' + @reason + ']'
-       WHERE Id=@id`,
+       SET IsReversal = 1,
+           IsTransferred = 0,
+           SAPStatus = NULL,
+           SAPMessage = NULL,
+           ModifiedBy = @user,
+           ModifiedOn = GETDATE(),
+           ConfirmationText = COALESCE(ConfirmationText, '') + ' [REVERSED: ' + @reason + ']'
+       OUTPUT INSERTED.*
+       WHERE Id = @id`,
       [
         { name: 'id', type: sql.Int, value: parseInt(Id) },
         { name: 'user', type: sql.NVarChar, value: user },
         { name: 'reason', type: sql.NVarChar, value: Reason || 'Manual reversal' },
       ]
     );
-    res.json({ success: true, message: 'Record reversed successfully' });
-  } catch (err) { next(err); }
+
+    if (!result || result.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: `Record with Id ${Id} not found in POConfirmData.`
+      });
+    }
+
+    console.log("Updated Row:", result);
+
+    res.json({
+      success: true,
+      message: 'Record reversed successfully',
+      data: result
+    });
+  } catch (err) {
+    next(err);
+  }
 }
 
 // POST /api/po-reversal/bulk-reverse  — reverse multiple records by IDs

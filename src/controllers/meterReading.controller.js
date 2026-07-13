@@ -1,4 +1,4 @@
-const { executeQuery, executeBulkSP, sql } = require('../services/db.service');
+const { executeQuery, executeStoredProcedure, executeBulkSP, sql } = require('../services/db.service');
 const xlsx = require('xlsx');
 
 // async function list(req, res, next) {
@@ -188,5 +188,67 @@ async function uploadExcel(req, res, next) {
     next(err);
   }
 }
+// POST /api/meter-reading/run-calculation
+// Mirrors C# UpdateMRCalculations: fetches configured formulas (stored procedures)
+// from MeterCalculation table and executes them sequentially.
+async function runCalculation(req, res, next) {
+  try {
+    const { plantCode, postingDate, line } = req.body;
 
-module.exports = { list, createManual, uploadExcel };
+    if (!plantCode || !postingDate || !line) {
+      return res.status(400).json({ success: false, message: 'plantCode, postingDate, and line are required' });
+    }
+
+    // Format posting date as yyyy-MM-dd (matching C# pDate format)
+    const pDate = new Date(postingDate);
+    const formattedDate = pDate.toISOString().split('T')[0]; // yyyy-MM-dd
+
+    // 1. Fetch configured formulas from MeterCalculation table
+    const meterCalculations = await executeQuery(
+      `SELECT Id, PlantName, Formula, Output FROM MeterCalculation WHERE IsActive = 1 AND PlantName = @PlantName`,
+      [{ name: 'PlantName', type: sql.NVarChar, value: plantCode }]
+    );
+
+    if (!meterCalculations || meterCalculations.length === 0) {
+      return res.json({ success: false, message: 'No formula found for calculation' });
+    }
+
+    // 2. Execute each formula (stored procedure) sequentially
+    let message = '';
+    const errors = [];
+
+    for (const calc of meterCalculations) {
+      try {
+        const spParams = [
+          { name: 'Plantcode', type: sql.VarChar, value: plantCode },
+          { name: 'postingdate', type: sql.VarChar, value: formattedDate },
+          { name: 'line', type: sql.VarChar, value: line },
+        ];
+        await executeStoredProcedure(calc.Formula, spParams);
+        message = 'Calculation has been done successfully';
+      } catch (spErr) {
+        console.error(`Error executing formula "${calc.Formula}":`, spErr.message);
+        errors.push(`Formula "${calc.Formula}" failed: ${spErr.message}`);
+      }
+    }
+
+    if (errors.length > 0 && !message) {
+      return res.json({
+        success: false,
+        message: 'Please check all formulas some records may not be saved.',
+        errors,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: message || 'Calculation completed',
+      formulasExecuted: meterCalculations.length,
+      errors: errors.length > 0 ? errors : undefined,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { list, createManual, uploadExcel, runCalculation };
