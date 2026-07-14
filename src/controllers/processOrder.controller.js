@@ -158,7 +158,7 @@ async function getDetails(req, res, next) {
     }
 
     const data = await executeQuery(query, params);
-    
+
     // Map to camelCase keys for the frontend
     const mappedData = data.map((r, i) => ({
       id: i + 1,
@@ -281,7 +281,7 @@ async function updateBomItem(req, res, next) {
     const { recordId, StorageLocation, Plant, BatchName, MovtTypeBom, Resource, Material, PostingDate, BOMName, Weighfeeder, line } = req.body;
     const userName = req.user?.username || 'User';
     const MovtType = parseInt(MovtTypeBom) || 0;
-    
+
     if (!recordId) {
       return res.status(400).json({ message: 'Record ID is required for update' });
     }

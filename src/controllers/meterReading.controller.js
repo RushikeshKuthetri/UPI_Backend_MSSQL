@@ -114,18 +114,18 @@ async function createManual(req, res, next) {
   try {
     const records = Array.isArray(req.body) ? req.body : [req.body];
     const columns = [
-      { name: 'WERKS',               type: sql.NVarChar(10) },
-      { name: 'MeterId',             type: sql.NVarChar(50) },
-      { name: 'MeterReading',        type: sql.Float },
-      { name: 'MeterNo',             type: sql.NVarChar(50) },
-      { name: 'Descr',               type: sql.NVarChar(200) },
-      { name: 'Line',                type: sql.NVarChar(50) },
-      { name: 'WorkCenterLocation',  type: sql.NVarChar(100) },
-      { name: 'IsManual',            type: sql.Bit },
-      { name: 'IsCalFail',           type: sql.Bit },
-      { name: 'PostingDate',         type: sql.DateTime },
-      { name: 'CreatedBy',           type: sql.NVarChar(50) },
-      { name: 'CreatedOn',           type: sql.DateTime },
+      { name: 'WERKS', type: sql.NVarChar(10) },
+      { name: 'MeterId', type: sql.NVarChar(50) },
+      { name: 'MeterReading', type: sql.Float },
+      { name: 'MeterNo', type: sql.NVarChar(50) },
+      { name: 'Descr', type: sql.NVarChar(200) },
+      { name: 'Line', type: sql.NVarChar(50) },
+      { name: 'WorkCenterLocation', type: sql.NVarChar(100) },
+      { name: 'IsManual', type: sql.Bit },
+      { name: 'IsCalFail', type: sql.Bit },
+      { name: 'PostingDate', type: sql.DateTime },
+      { name: 'CreatedBy', type: sql.NVarChar(50) },
+      { name: 'CreatedOn', type: sql.DateTime },
     ];
     const rows = records.map((r) => ({
       WERKS: r.WERKS || r.Plant,
@@ -155,18 +155,18 @@ async function uploadExcel(req, res, next) {
     const ws = wb.Sheets[wb.SheetNames[0]];
     const rawRows = xlsx.utils.sheet_to_json(ws);
     const columns = [
-      { name: 'WERKS',               type: sql.NVarChar(10) },
-      { name: 'MeterId',             type: sql.NVarChar(50) },
-      { name: 'MeterReading',        type: sql.Float },
-      { name: 'MeterNo',             type: sql.NVarChar(50) },
-      { name: 'Descr',               type: sql.NVarChar(200) },
-      { name: 'Line',                type: sql.NVarChar(50) },
-      { name: 'WorkCenterLocation',  type: sql.NVarChar(100) },
-      { name: 'IsManual',            type: sql.Bit },
-      { name: 'IsCalFail',           type: sql.Bit },
-      { name: 'PostingDate',         type: sql.DateTime },
-      { name: 'CreatedBy',           type: sql.NVarChar(50) },
-      { name: 'CreatedOn',           type: sql.DateTime },
+      { name: 'WERKS', type: sql.NVarChar(10) },
+      { name: 'MeterId', type: sql.NVarChar(50) },
+      { name: 'MeterReading', type: sql.Float },
+      { name: 'MeterNo', type: sql.NVarChar(50) },
+      { name: 'Descr', type: sql.NVarChar(200) },
+      { name: 'Line', type: sql.NVarChar(50) },
+      { name: 'WorkCenterLocation', type: sql.NVarChar(100) },
+      { name: 'IsManual', type: sql.Bit },
+      { name: 'IsCalFail', type: sql.Bit },
+      { name: 'PostingDate', type: sql.DateTime },
+      { name: 'CreatedBy', type: sql.NVarChar(50) },
+      { name: 'CreatedOn', type: sql.DateTime },
     ];
     const rows = rawRows.map((r) => ({
       WERKS: r['WERKS'] || r['Plant'],

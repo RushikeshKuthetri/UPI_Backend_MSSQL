@@ -3,7 +3,8 @@ const { executeQuery, sql } = require('../services/db.service');
 // GET /api/plant-details
 async function listPlants(req, res, next) {
   try {
-    const plants = await executeQuery(`SELECT * FROM Plants WHERE IsActive = 1 ORDER BY PlantName`);
+    // const plants = await executeQuery(`SELECT * FROM Plants WHERE IsActive = 1 ORDER BY PlantName`);
+      const plants = await executeQuery(`SELECT * FROM Plants  ORDER BY PlantName`);
     res.json(plants);
   } catch (err) {
     next(err);

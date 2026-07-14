@@ -22,7 +22,7 @@ async function list(req, res, next) {
     if (material) {
       query += ' AND Material=@mat AND Material<>Goods'; params.push({ name: 'mat', type: sql.NVarChar, value: material });
     }
-    query += ' ORDER BY Goods';
+    query += ' ORDER BY CreatedOn DESC';
     res.json(await executeQuery(query, params));
   } catch (err) { next(err); }
 }
