@@ -10,6 +10,7 @@ router.post('/list', authenticate, ctrl.list);
 router.post('/manual', authenticate, ctrl.createManual);
 router.post('/bom-item', authenticate, ctrl.saveBomItem);
 router.put('/bom-item', authenticate, ctrl.updateBomItem);
+router.post('/bom-item/split', authenticate, ctrl.splitBomItem);
 router.post('/upload', authenticate, upload.single('file'), ctrl.uploadExcel);
 router.get('/details', authenticate, ctrl.getDetails);
 router.put('/update', authenticate, ctrl.updateProcessOrder);

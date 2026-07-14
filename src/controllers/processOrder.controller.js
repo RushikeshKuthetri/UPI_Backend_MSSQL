@@ -363,11 +363,99 @@ async function updateProcessOrder(req, res, next) {
   }
 }
 
+async function splitBomItem(req, res, next) {
+  try {
+    const { recordId, newBatchName, splitQuantity } = req.body;
+    const userName = req.user?.username || 'User';
+
+    if (!recordId || !splitQuantity) {
+      return res.status(400).json({ message: 'Record ID and Split Quantity are required' });
+    }
+
+    const qty = parseFloat(splitQuantity) || 0;
+
+    // 1. Fetch the original record
+    const getQuery = `SELECT * FROM POConfirmData WHERE Id = @Id`;
+    const originalRecord = await executeQuery(getQuery, [{ name: 'Id', type: sql.Int, value: recordId }]);
+
+    if (!originalRecord || originalRecord.length === 0) {
+      return res.status(404).json({ message: 'Original BOM item not found' });
+    }
+
+    const rec = originalRecord[0];
+    const originalQty = parseFloat(rec.Quantity) || 0;
+    const remainingQty = originalQty - qty;
+
+    // 2. Update the original record's quantity
+    const updateQuery = `UPDATE POConfirmData SET Quantity = @RemainingQty, ModifiedBy = @UserName, ModifiedOn = GETDATE() WHERE Id = @Id`;
+    await executeQuery(updateQuery, [
+      { name: 'RemainingQty', type: sql.Float, value: remainingQty },
+      { name: 'UserName', type: sql.NVarChar, value: userName },
+      { name: 'Id', type: sql.Int, value: recordId }
+    ]);
+
+    // 3. Insert the new split record
+    const insertQuery = `
+      INSERT INTO POConfirmData (
+        WERKS, Resource, Material, PostingDate, StorageLocation, UOM, ISOUOM, Unit1UOM, Unit1ISO,
+        ModifiedOn, ModifiedBy, Quantity, QCPercent, Moisture, CMoisture, Batch, MovementType,
+        ConfirmationText, Goods, IsReversal, IsManual, IsActive, IsTransferred, CreatedOn, CreatedBy,
+        WeighFeeder, WeighFeederValue, Verified, IsPercentInput, IsQuantityInput, OperatorString, Line, Correction, ReturnMaterial
+      ) VALUES (
+        @WERKS, @Resource, @Material, @PostingDate, @StorageLocation, @UOM, @ISOUOM, @Unit1UOM, @Unit1ISO,
+        GETDATE(), @UserName, @Quantity, @QCPercent, @Moisture, @CMoisture, @Batch, @MovementType,
+        @ConfirmationText, @Goods, @IsReversal, @IsManual, @IsActive, @IsTransferred, GETDATE(), @UserName,
+        @WeighFeeder, @WeighFeederValue, @Verified, @IsPercentInput, @IsQuantityInput, @OperatorString, @Line, @Correction, @ReturnMaterial
+      )
+    `;
+    const paramsInsert = [
+      { name: 'WERKS', type: sql.NVarChar, value: rec.WERKS },
+      { name: 'Resource', type: sql.NVarChar, value: rec.Resource },
+      { name: 'Material', type: sql.NVarChar, value: rec.Material },
+      { name: 'PostingDate', type: sql.DateTime, value: rec.PostingDate },
+      { name: 'StorageLocation', type: sql.NVarChar, value: rec.StorageLocation },
+      { name: 'UOM', type: sql.NVarChar, value: rec.UOM },
+      { name: 'ISOUOM', type: sql.NVarChar, value: rec.ISOUOM },
+      { name: 'Unit1UOM', type: sql.NVarChar, value: rec.Unit1UOM },
+      { name: 'Unit1ISO', type: sql.NVarChar, value: rec.Unit1ISO },
+      { name: 'Quantity', type: sql.Float, value: qty },
+      { name: 'QCPercent', type: sql.Float, value: rec.QCPercent || 0 },
+      { name: 'Moisture', type: sql.Float, value: rec.Moisture || 0 },
+      { name: 'CMoisture', type: sql.Float, value: rec.CMoisture || 0 },
+      { name: 'Batch', type: sql.NVarChar, value: newBatchName || rec.Batch },
+      { name: 'MovementType', type: sql.Int, value: rec.MovementType || 0 },
+      { name: 'ConfirmationText', type: sql.NVarChar, value: rec.ConfirmationText || '' },
+      { name: 'Goods', type: sql.NVarChar, value: rec.Goods || '' },
+      { name: 'IsReversal', type: sql.Bit, value: rec.IsReversal ? 1 : 0 },
+      { name: 'IsManual', type: sql.Bit, value: rec.IsManual ? 1 : 0 },
+      { name: 'IsActive', type: sql.Bit, value: rec.IsActive ? 1 : 0 },
+      { name: 'IsTransferred', type: sql.Bit, value: rec.IsTransferred ? 1 : 0 },
+      { name: 'WeighFeeder', type: sql.NVarChar, value: rec.WeighFeeder || '' },
+      { name: 'WeighFeederValue', type: sql.Float, value: rec.WeighFeederValue || 0 },
+      { name: 'Verified', type: sql.Bit, value: rec.Verified ? 1 : 0 },
+      { name: 'IsPercentInput', type: sql.Bit, value: rec.IsPercentInput ? 1 : 0 },
+      { name: 'IsQuantityInput', type: sql.Bit, value: rec.IsQuantityInput ? 1 : 0 },
+      { name: 'OperatorString', type: sql.NVarChar, value: rec.OperatorString || '' },
+      { name: 'Line', type: sql.NVarChar, value: rec.Line || '' },
+      { name: 'Correction', type: sql.Float, value: rec.Correction || 0 },
+      { name: 'ReturnMaterial', type: sql.NVarChar, value: rec.ReturnMaterial || '' },
+      { name: 'UserName', type: sql.NVarChar, value: userName },
+    ];
+    
+    await executeQuery(insertQuery, paramsInsert);
+
+    res.json({ success: true, message: 'BOM Item split successfully' });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   list,
   createManual,
   saveBomItem,
   updateBomItem,
+  splitBomItem,
   uploadExcel,
   getDetails,
   updateProcessOrder
