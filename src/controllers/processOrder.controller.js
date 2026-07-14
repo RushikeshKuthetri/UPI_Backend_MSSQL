@@ -322,11 +322,53 @@ async function updateBomItem(req, res, next) {
   }
 }
 
+async function updateProcessOrder(req, res, next) {
+  try {
+    const { Id, Operation, Yield, UOM, ISOUOM, Unit1, ISOUnit1, Remarks } = req.body;
+    const userName = req.user?.username || 'User';
+
+    if (!Id) {
+      return res.status(400).json({ message: 'Process Order ID is required for update' });
+    }
+
+    const query = `
+      UPDATE ProcessOrders SET
+        Operation = @Operation,
+        Quantity = @Yield,
+        UOM = @UOM,
+        ISOUOM = @ISOUOM,
+        Unit1UOM = @Unit1,
+        Unit1ISO = @ISOUnit1,
+        ConfirmationText = @Remarks,
+        ModifiedBy = @UserName,
+        ModifiedOn = GETDATE()
+      WHERE Id = @Id
+    `;
+    const params = [
+      { name: 'Id', type: sql.Int, value: Id },
+      { name: 'Operation', type: sql.NVarChar, value: Operation || '' },
+      { name: 'Yield', type: sql.Float, value: parseFloat(Yield) || 0 },
+      { name: 'UOM', type: sql.NVarChar, value: UOM || '' },
+      { name: 'ISOUOM', type: sql.NVarChar, value: ISOUOM || '' },
+      { name: 'Unit1', type: sql.NVarChar, value: Unit1 || '' },
+      { name: 'ISOUnit1', type: sql.NVarChar, value: ISOUnit1 || '' },
+      { name: 'Remarks', type: sql.NVarChar, value: Remarks || '' },
+      { name: 'UserName', type: sql.NVarChar, value: userName },
+    ];
+    await executeQuery(query, params);
+
+    res.json({ message: 'Process Order updated successfully' });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   list,
   createManual,
   saveBomItem,
   updateBomItem,
   uploadExcel,
-  getDetails
+  getDetails,
+  updateProcessOrder
 };

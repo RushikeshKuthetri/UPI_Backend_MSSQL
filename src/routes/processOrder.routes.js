@@ -12,5 +12,6 @@ router.post('/bom-item', authenticate, ctrl.saveBomItem);
 router.put('/bom-item', authenticate, ctrl.updateBomItem);
 router.post('/upload', authenticate, upload.single('file'), ctrl.uploadExcel);
 router.get('/details', authenticate, ctrl.getDetails);
+router.put('/update', authenticate, ctrl.updateProcessOrder);
 
 module.exports = router;
