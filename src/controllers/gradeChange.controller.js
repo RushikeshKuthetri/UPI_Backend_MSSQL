@@ -473,4 +473,248 @@ function downloadTemplate(req, res) {
   res.send(buf);
 }
 
-module.exports = { list, getLines, getReasons, getResourceDuration, getOpenEvents, updateRecord, merge, sendToSAP, runAfJob, createFromWS, createManual, uploadExcel, downloadTemplate };
+// POST /api/grade-change/shift-duration-calculate
+async function calculateShiftDuration(req, res, next) {
+  try {
+    const { SerialNumberCsv, Line, PlantCode, postdate } = req.body;
+    if (!SerialNumberCsv) return res.status(400).json({ message: 'No serial numbers provided' });
+
+    const serialNumbers = SerialNumberCsv.split(',').map(Number);
+    const pd = new Date(postdate);
+
+    // Get grade change data for these serial numbers
+    const records = await executeQuery(`
+      SELECT * FROM GradeChangeData
+      WHERE PlantCode = @pc AND Line = @line AND PostingDate = @pd
+    `, [
+      { name: 'pc', type: sql.NVarChar, value: PlantCode },
+      { name: 'line', type: sql.NVarChar, value: Line },
+      { name: 'pd', type: sql.Date, value: pd }
+    ]);
+
+    // Stub functions for priority and restrictions
+    const getMaterialPriority = (pc, rc, material) => 1; // Stub
+    const shiftChangeinMin = 30; // Stub, e.g., 30 mins
+
+    let shiftApplicable = false;
+    const resultList = [];
+
+    const formatTime = (t) => {
+        if (!t) return '00:00:00';
+        if (typeof t === 'string') return normalizeTime(t);
+        const date = new Date(t);
+        return `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}:${String(date.getUTCSeconds()).padStart(2, '0')}`;
+    };
+
+    const addMinutes = (timeStr, minutes) => {
+       const [h, m, s] = timeStr.split(':').map(Number);
+       const date = new Date(2000, 0, 1, h, m, s);
+       date.setMinutes(date.getMinutes() + minutes);
+       return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:${String(date.getSeconds()).padStart(2, '0')}`;
+    };
+    
+    const diffTime = (startStr, stopStr) => {
+        const [sh, sm, ss] = startStr.split(':').map(Number);
+        const ds = new Date(2000, 0, 1, sh, sm, ss);
+        let de;
+        if (stopStr === '00:00:00' || stopStr === '24:00:00') {
+            de = new Date(2000, 0, 2, 0, 0, 0);
+        } else {
+            const [eh, em, es] = stopStr.split(':').map(Number);
+            de = new Date(2000, 0, 1, eh, em, es);
+        }
+        return formatSeconds(Math.floor((de - ds) / 1000));
+    };
+
+    for (let i = 0; i < serialNumbers.length - 1; i++) {
+        const curIdx = serialNumbers[i];
+        const nextIdx = serialNumbers[i + 1];
+        
+        const curData = records.find(r => r.SerialNumber === curIdx || r.SerialNumberActual === curIdx);
+        const nextData = records.find(r => r.SerialNumber === nextIdx || r.SerialNumberActual === nextIdx);
+        
+        if (!curData || !nextData) continue;
+        
+        const curResourceCode = curData.ResourceCode;
+        const curMaterial = curData.Material;
+        let curStartTime = formatTime(curData.StartTime);
+        let curStopTime = formatTime(curData.StopTime);
+        const curDuration = formatTime(curData.Duration);
+        const curPriority = getMaterialPriority(PlantCode, curResourceCode, curMaterial);
+        
+        const nxtResourceCode = nextData.ResourceCode;
+        const nxtMaterial = nextData.Material;
+        const nxtPriority = getMaterialPriority(PlantCode, nxtResourceCode, nxtMaterial);
+        
+        let viewModel = {
+            SerialNumber: curIdx,
+            Plant: PlantCode,
+            Postingdate: postdate,
+            Line: Line,
+            Resource: curResourceCode,
+            Material: curMaterial,
+            OldStartTime: curStartTime,
+            OldStopTime: curStopTime,
+            OldDuration: curDuration,
+            Priority: curPriority.toString(),
+            GRUND: curData.GRUND,
+            Remarks: curData.Remarks,
+            ShiftInMinutes: shiftChangeinMin.toString()
+        };
+        
+        if (curResourceCode === nxtResourceCode && nxtPriority > curPriority) {
+            if (shiftApplicable) {
+                curStartTime = addMinutes(curStartTime, shiftChangeinMin);
+                viewModel.StartTime = curStartTime;
+                viewModel.Verified = true;
+            } else {
+                viewModel.StartTime = curStartTime;
+            }
+            
+            if (curStopTime !== '00:00:00') {
+                curStopTime = addMinutes(curStopTime, shiftChangeinMin);
+                viewModel.StopTime = curStopTime;
+                viewModel.Duration = diffTime(curStartTime, curStopTime);
+                viewModel.Verified = true;
+                shiftApplicable = true;
+            } else {
+                viewModel.StopTime = curStopTime;
+                viewModel.Duration = diffTime(curStartTime, '24:00:00');
+                viewModel.Verified = true;
+                shiftApplicable = false;
+            }
+        } else if (curResourceCode === nxtResourceCode && nxtPriority <= curPriority) {
+            if (shiftApplicable) {
+                curStartTime = addMinutes(curStartTime, shiftChangeinMin);
+                viewModel.StartTime = curStartTime;
+                viewModel.StopTime = curStopTime;
+                viewModel.Duration = diffTime(curStartTime, curStopTime === '00:00:00' ? '24:00:00' : curStopTime);
+                viewModel.Verified = true;
+            } else {
+                viewModel.StartTime = curStartTime;
+                viewModel.StopTime = curStopTime;
+                viewModel.Duration = curDuration;
+                viewModel.Verified = false;
+            }
+            shiftApplicable = false;
+        } else {
+            viewModel.StartTime = curStartTime;
+            viewModel.StopTime = curStopTime;
+            viewModel.Duration = curDuration;
+            viewModel.Verified = false;
+            shiftApplicable = false;
+        }
+        
+        resultList.push(viewModel);
+    }
+    
+    // Add the last record
+    if (serialNumbers.length > 0) {
+      const lastIdx = serialNumbers[serialNumbers.length - 1];
+      const lastData = records.find(r => r.SerialNumber === lastIdx || r.SerialNumberActual === lastIdx);
+      if (lastData) {
+          let curStartTime1 = formatTime(lastData.StartTime);
+          let curStopTime1 = formatTime(lastData.StopTime);
+          const curDuration1 = formatTime(lastData.Duration);
+          const curPriority1 = getMaterialPriority(PlantCode, lastData.ResourceCode, lastData.Material);
+          
+          let viewModel1 = {
+              SerialNumber: lastIdx,
+              Plant: PlantCode,
+              Postingdate: postdate,
+              Line: Line,
+              Resource: lastData.ResourceCode,
+              Material: lastData.Material,
+              OldStartTime: curStartTime1,
+              OldStopTime: curStopTime1,
+              OldDuration: curDuration1,
+              Priority: curPriority1.toString(),
+              GRUND: lastData.GRUND,
+              Remarks: lastData.Remarks,
+              ShiftInMinutes: shiftChangeinMin.toString()
+          };
+          
+          if (shiftApplicable) {
+              curStartTime1 = addMinutes(curStartTime1, shiftChangeinMin);
+              viewModel1.StartTime = curStartTime1;
+              viewModel1.StopTime = curStopTime1;
+              viewModel1.Duration = diffTime(curStartTime1, curStopTime1 === '00:00:00' ? '24:00:00' : curStopTime1);
+              viewModel1.Verified = true;
+          } else {
+              viewModel1.StartTime = curStartTime1;
+              viewModel1.StopTime = curStopTime1;
+              viewModel1.Duration = curDuration1;
+              viewModel1.Verified = false;
+          }
+          
+          resultList.push(viewModel1);
+      }
+    }
+    
+    res.json({ data: resultList });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// POST /api/grade-change/shift-duration-save
+async function saveShiftDuration(req, res, next) {
+  try {
+    const viewModelList = req.body.data;
+    if (!viewModelList || !Array.isArray(viewModelList) || viewModelList.length === 0) {
+      return res.status(400).json({ message: 'No valid data provided' });
+    }
+
+    const rows = [];
+    for (const item of viewModelList) {
+      let durationStr = item.Duration;
+      if (item.StartTime === '00:00:00' && item.StopTime === '00:00:00') {
+         durationStr = '24:00:00';
+      }
+
+      rows.push({
+        SerialNumber: item.SerialNumber,
+        CreatedOn: new Date(),
+        CreatedBy: req.user?.username || 'Admin',
+        IsManualEntry: 1, // boolean as int 
+        IsActive: 1,
+        Line: item.Line,
+        Material: (item.Material || '').trim(),
+        PlantCode: item.Plant,
+        ResourceCode: item.Resource,
+        GRUND: item.GRUND || '',
+        Remarks: item.Remarks || '',
+        PostingDate: new Date(item.Postingdate),
+        StartTime: normalizeTime(item.StartTime),
+        StopTime: normalizeTime(item.StopTime),
+        Duration: durationStr
+      });
+    }
+
+    const columns = [
+      { name: 'SerialNumber', type: sql.Int },
+      { name: 'CreatedOn', type: sql.DateTime },
+      { name: 'CreatedBy', type: sql.NVarChar(50) },
+      { name: 'IsManualEntry', type: sql.Bit },
+      { name: 'IsActive', type: sql.Bit },
+      { name: 'Line', type: sql.NVarChar(50) },
+      { name: 'Material', type: sql.NVarChar(50) },
+      { name: 'PlantCode', type: sql.NVarChar(50) },
+      { name: 'ResourceCode', type: sql.NVarChar(50) },
+      { name: 'GRUND', type: sql.NVarChar(50) },
+      { name: 'Remarks', type: sql.NVarChar(50) },
+      { name: 'PostingDate', type: sql.Date },
+      { name: 'StartTime', type: sql.NVarChar(20) },
+      { name: 'StopTime', type: sql.NVarChar(20) },
+      { name: 'Duration', type: sql.NVarChar(20) }
+    ];
+
+    await executeBulkSP('dbo.BulkUploadGradeChangeShiftDuration', 'Data', null, rows, columns);
+    res.json({ message: 'Grade Time Shift Duration updated Successfully' });
+  } catch (err) {
+    console.error(err);
+    next(err);
+  }
+}
+
+module.exports = { list, getLines, getReasons, getResourceDuration, getOpenEvents, updateRecord, merge, sendToSAP, runAfJob, createFromWS, createManual, uploadExcel, downloadTemplate, calculateShiftDuration, saveShiftDuration };

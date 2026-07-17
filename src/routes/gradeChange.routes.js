@@ -24,5 +24,7 @@ router.post('/send-to-sap',      authenticate, ctrl.sendToSAP);
 router.post('/run-af-job',       authenticate, ctrl.runAfJob);
 router.post('/manual',           authenticate, ctrl.createManual); 
 router.post('/upload',           authenticate, upload.single('file'), ctrl.uploadExcel);
+router.post('/shift-duration/calculate', authenticate, ctrl.calculateShiftDuration);
+router.post('/shift-duration/save',      authenticate, ctrl.saveShiftDuration);
 
 module.exports = router;

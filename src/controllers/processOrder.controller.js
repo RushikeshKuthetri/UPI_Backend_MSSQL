@@ -133,7 +133,7 @@ async function getDetails(req, res, next) {
         Material, StorageLocation, MovementType, Batch, Quantity, 
         UOM, ISOUOM, Goods AS Unit1, Goods AS ISOUnit1, 
         WeighFeederValue AS CorrectWf, CMoisture AS Moist, 
-        WeighFeederValue AS FinalQuantity, Reason AS Remarks,
+        WeighFeederValue AS FinalQuantity, Reason AS Remarks, ConfirmationText,
         0 AS AvailableStock, 0 AS Correction, 0 AS QC
       FROM POConfirmData 
       WHERE IsActive=1 AND IsTransferred=0 AND IsReversal=0
@@ -178,7 +178,8 @@ async function getDetails(req, res, next) {
       unit1: r.Unit1 || '',
       isoUnit1: r.ISOUnit1 || '',
       availableStock: r.AvailableStock || 0,
-      remarks: r.Remarks || '',
+      remarks: r.ConfirmationText || r.Remarks || '',
+      confirmationText: r.ConfirmationText || '',
     }));
 
     res.json({ data: mappedData });
@@ -189,10 +190,26 @@ async function getDetails(req, res, next) {
 
 async function saveBomItem(req, res, next) {
   try {
-    const { StorageLocation, Plant, BatchName, MovtTypeBom, Resource, Material, PostingDate, BOMName, Weighfeeder, line } = req.body;
+    const { StorageLocation, Plant, BatchName, MovtTypeBom, Resource, Material, PostingDate, BOMName, Weighfeeder, line, ConfirmationText } = req.body;
     const userName = req.user?.username || 'User';
     const MovtType = parseInt(MovtTypeBom) || 0;
     const PDate = new Date(PostingDate);
+
+    // Check for duplicate in POBOMMaster
+    const checkDuplicateQuery = `
+      SELECT 1 FROM POBOMMaster 
+      WHERE WERKS = @WERKS AND Resource = @Resource AND Material = @Material AND Goods = @Goods
+    `;
+    const checkParams = [
+      { name: 'WERKS', type: sql.NVarChar, value: Plant },
+      { name: 'Resource', type: sql.NVarChar, value: Resource },
+      { name: 'Material', type: sql.NVarChar, value: Material },
+      { name: 'Goods', type: sql.NVarChar, value: BOMName }
+    ];
+    const existing = await executeQuery(checkDuplicateQuery, checkParams);
+    if (existing && existing.length > 0) {
+      return res.status(409).json({ success: false, message: 'Duplicate records' });
+    }
 
     // 1. Insert into POConfirmData
     const queryPOConfirm = `
@@ -204,7 +221,7 @@ async function saveBomItem(req, res, next) {
       ) VALUES (
         @WERKS, @Resource, @Material, @PostingDate, @StorageLocation, 'MT', 'MT', 'MT', 'MT',
         GETDATE(), @UserName, 0, 0, 0, 0, @Batch, @MovementType,
-        '', @Goods, 0, 1, 1, 0, GETDATE(), @UserName,
+        @ConfirmationText, @Goods, 0, 1, 1, 0, GETDATE(), @UserName,
         @WeighFeeder, 0, 0, 1, 1, '+', @Line, 0, ''
       )
     `;
@@ -219,6 +236,7 @@ async function saveBomItem(req, res, next) {
       { name: 'Goods', type: sql.NVarChar, value: BOMName },
       { name: 'WeighFeeder', type: sql.NVarChar, value: Weighfeeder },
       { name: 'Line', type: sql.NVarChar, value: line },
+      { name: 'ConfirmationText', type: sql.NVarChar, value: ConfirmationText || '' },
       { name: 'UserName', type: sql.NVarChar, value: userName },
     ];
     await executeQuery(queryPOConfirm, paramsPOConfirm);
@@ -278,7 +296,7 @@ async function saveBomItem(req, res, next) {
 
 async function updateBomItem(req, res, next) {
   try {
-    const { recordId, StorageLocation, Plant, BatchName, MovtTypeBom, Resource, Material, PostingDate, BOMName, Weighfeeder, line } = req.body;
+    const { recordId, StorageLocation, Plant, BatchName, MovtTypeBom, Resource, Material, PostingDate, BOMName, Weighfeeder, line, ConfirmationText } = req.body;
     const userName = req.user?.username || 'User';
     const MovtType = parseInt(MovtTypeBom) || 0;
 
@@ -297,6 +315,7 @@ async function updateBomItem(req, res, next) {
         Goods = @Goods,
         WeighFeeder = @WeighFeeder,
         Line = @Line,
+        ConfirmationText = @ConfirmationText,
         ModifiedBy = @UserName,
         ModifiedOn = GETDATE()
       WHERE Id = @Id
@@ -312,6 +331,7 @@ async function updateBomItem(req, res, next) {
       { name: 'Goods', type: sql.NVarChar, value: BOMName },
       { name: 'WeighFeeder', type: sql.NVarChar, value: Weighfeeder },
       { name: 'Line', type: sql.NVarChar, value: line },
+      { name: 'ConfirmationText', type: sql.NVarChar, value: ConfirmationText || '' },
       { name: 'UserName', type: sql.NVarChar, value: userName },
     ];
     await executeQuery(queryPOConfirm, paramsPOConfirm);
