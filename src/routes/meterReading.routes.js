@@ -9,5 +9,7 @@ router.get('/list', authenticate, ctrl.list);
 router.post('/manual', authenticate, ctrl.createManual);
 router.post('/upload', authenticate, upload.single('file'), ctrl.uploadExcel);
 router.post('/run-calculation', authenticate, ctrl.runCalculation);
+router.put('/update', authenticate, ctrl.update);
+router.get('/template', ctrl.downloadTemplate);
 
 module.exports = router;

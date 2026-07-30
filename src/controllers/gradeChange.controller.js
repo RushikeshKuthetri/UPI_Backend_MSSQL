@@ -71,18 +71,19 @@ async function list(req, res, next) {
 // GET /api/grade-change/lines?plantCode=X
 async function getLines(req, res, next) {
   try {
-    const { plantCode } = req.query;
+     const { plantCode } = req.query;
     const params = [];
-    let where = `WHERE IsActive = 1 AND Line IS NOT NULL AND Line != ''`;
+    let query = `SELECT UnitCode AS Line FROM Unit WHERE IsActive = 1 AND UnitCode IS NOT NULL AND UnitCode != ''`;
+    
     if (plantCode) {
-      where += ' AND PlantCode = @plantCode';
+      query += ` AND PlantCode = @plantCode`;
       params.push({ name: 'plantCode', type: sql.NVarChar, value: plantCode });
     }
-    const data = await executeQuery(
-      `SELECT DISTINCT Line FROM GradeChangeData ${where} ORDER BY Line`,
-      params
-    );
-    res.json(data.map((r) => r.Line));
+    
+    query += ` ORDER BY UnitCode`;
+    
+    const data = await executeQuery(query, params);
+    res.json(data.map(r => r.Line));
   } catch (err) {
     next(err);
   }
@@ -389,6 +390,8 @@ async function createFromWS(req, res, next) {
 
     res.status(200).json({ message: 'Record Inserted Successfully' });
   } catch (err) {
+
+    console.log(err)
     logError(err, PlantCode);
     res.status(206).json({ message: 'Error processing grade change', error: err.message });
   }
@@ -408,36 +411,6 @@ async function createManual(req, res, next) {
       CreatedBy: req.user?.username || 'Manual', CreatedOn: new Date(),
     }];
     const columns = [
-   
-    ];
-    await executeBulkSP('dbo.BulkUploadGradeChangeFromPlant', 'Data', null, rows, columns);
-    res.status(200).json({ message: 'Grade change saved successfully' });
-  } catch (err) {
-    next(err);
-  }
-}
-
-// POST /api/grade-change/upload — Excel upload
-async function uploadExcel(req, res, next) {
-  try {
-    if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
-    const wb = xlsx.read(req.file.buffer, { type: 'buffer' });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    const rawRows = xlsx.utils.sheet_to_json(ws);
-    const rows = rawRows.map((r) => ({
-      PlantCode: r['PlantCode'] || r['Plant Code'],
-      ResourceCode: r['ResourceCode'] || r['Resource Code'],
-      PostingDate: new Date(r['PostingDate'] || r['Posting Date']),
-      StartTime: normalizeTime(r['StartTime'] || r['Start Time']),
-      StopTime: normalizeTime(r['StopTime'] || r['Stop Time']),
-      SerialNumberActual: 0,
-      Material: r['Material'],
-      Duration: r['Duration'] || '00:00:00',
-      Line: r['Line'],
-      CreatedBy: req.user?.username || 'ExcelUpload',
-      CreatedOn: new Date(),
-    }));
-    const columns = [
       { name: 'PlantCode',          type: sql.NVarChar(50) },
       { name: 'ResourceCode',       type: sql.NVarChar(50) },
       { name: 'PostingDate',        type: sql.DateTime },
@@ -450,10 +423,245 @@ async function uploadExcel(req, res, next) {
       { name: 'CreatedBy',          type: sql.NVarChar(50) },
       { name: 'CreatedOn',          type: sql.DateTime },
     ];
-    await executeBulkSP('dbo.BulkUploadGradeChangeExcelFromPlant', 'Data', null, rows, columns);
-    res.json({ message: `${rows.length} records uploaded successfully` });
+    await executeBulkSP('dbo.BulkUploadGradeChangeFromPlant', 'Data', null, rows, columns);
+    res.status(200).json({ message: 'Grade change saved successfully' });
   } catch (err) {
+    console.log(err)
+    next(err);
+  }
+}
 
+// POST /api/grade-change/upload — Excel upload
+async function uploadExcel(req, res, next) {
+  try {
+    const { plantCode, line, postingDate } = req.body;
+    
+    const pCode = plantCode || req.query.plantCode;
+    const pLine = line || req.query.line;
+    const pDate = postingDate || req.query.postingDate;
+
+    if (!req.file) return res.json({ message: 'No files selected.' });
+    const wb = xlsx.read(req.file.buffer, { type: 'buffer' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rawRows = xlsx.utils.sheet_to_json(ws);
+    
+    if (rawRows.length === 0) return res.json({ message: 'File is Empty' });
+
+    let errorExcelDataNotFoundList = [];
+    let remarksLengthError = false;
+
+    const formatTime = (val) => {
+        if (val === undefined || val === null) return null;
+        let str = String(val).trim();
+        if (!isNaN(str) && !str.includes(':')) {
+           const totalSeconds = Math.round(parseFloat(str) * 24 * 60 * 60);
+           const hh = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+           const mm = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+           const ss = String(totalSeconds % 60).padStart(2, '0');
+           return `${hh}:${mm}:${ss}`;
+        }
+        return str;
+    };
+
+    const parseDate = (dStr) => {
+        if (!dStr) return new Date();
+        if (dStr.includes('/')) {
+            const [d, m, y] = dStr.split('/');
+            return new Date(`${y}-${m}-${d}`);
+        }
+        return new Date(dStr);
+    };
+    
+    const pDateObj = parseDate(pDate);
+
+    const rows = [];
+    for (const gd of rawRows) {
+        // Skip completely empty rows
+        if (!gd['Resource'] && !gd['ResourceCode'] && !gd['Resource Code'] && !gd['Material'] && gd['StartTime'] === undefined && gd['EndTime'] === undefined) {
+            continue;
+        }
+
+        const resourceCode = gd['Resource'] || gd['ResourceCode'] || gd['Resource Code'];
+        const material = gd['Material'];
+        const rawStartTime = gd['StartTime'] !== undefined ? gd['StartTime'] : gd['Start Time'];
+        const rawEndTime = gd['EndTime'] !== undefined ? gd['EndTime'] : gd['End Time'];
+        const startTime = formatTime(rawStartTime);
+        const endTime = formatTime(rawEndTime);
+        const remarks = gd['Remarks'];
+
+        if (!material || !resourceCode || !startTime || !endTime || !pLine) {
+            errorExcelDataNotFoundList.push(resourceCode || 'Unknown');
+        }
+
+        if (remarks && String(remarks).length >= 30) {
+            remarksLengthError = true;
+        }
+
+        let duration = '';
+        if (startTime === '00:00:00' && endTime === '00:00:00') {
+            duration = '24:00:00';
+        } else if (startTime && endTime) {
+            const getSecs = (tStr) => {
+                const parts = tStr.split(':').map(Number);
+                return (parts[0] * 3600) + (parts[1] * 60) + (parts[2] || 0);
+            };
+            const sSecs = getSecs(startTime);
+            const eSecs = getSecs(endTime);
+
+            if (eSecs === 0) {
+                const diff = 86400 - sSecs;
+                duration = new Date(diff * 1000).toISOString().substr(11, 8);
+            } else {
+                const diff = eSecs - sSecs;
+                duration = new Date(diff * 1000).toISOString().substr(11, 8);
+            }
+        }
+
+        rows.push({
+            PlantCode: pCode,
+            ResourceCode: resourceCode ? resourceCode.trim() : '',
+            PostingDate: pDateObj,
+            StartTime: startTime,
+            StopTime: endTime,
+            Material: material ? material.trim() : '',
+            Duration: duration,
+            Line: pLine,
+            GRUND: null,
+            Remarks: remarks || null,
+            CreatedBy: req.user?.username || 'ExcelUpload',
+            CreatedOn: new Date(),
+        });
+    }
+
+    if (errorExcelDataNotFoundList.length > 0) {
+        return res.json({ message: 'All fields are mandatory in Excel !\r\n' });
+    }
+
+    if (remarksLengthError) {
+        return res.json({ message: 'Remarks value should be less then 30 character' });
+    }
+
+    const validResources = await executeQuery(`SELECT ResourceCode, Line, PlantCode FROM ResourceMst WHERE IsActive=1 AND PlantCode = @pCode`, [{ name: 'pCode', type: sql.NVarChar, value: pCode }]);
+    const validMaterials = await executeQuery(`SELECT DISTINCT Material, WorkCenter FROM ResourceMaterial`);
+    
+    const existingSAPData = await executeQuery(`SELECT ResourceCode FROM GradeChangeData WHERE SAPStatus = 'S' AND PlantCode = @pCode AND Line = @pLine AND CAST(PostingDate AS DATE) = @pDate`, [
+        { name: 'pCode', type: sql.NVarChar, value: pCode },
+        { name: 'pLine', type: sql.NVarChar, value: pLine },
+        { name: 'pDate', type: sql.Date, value: pDateObj }
+    ]);
+
+    let invalidResource = [];
+    let invalidLine = [];
+    let invalidMaterial = [];
+    let invalidResourceMaterialMapping = [];
+    let checkexistData = [];
+
+    for (const r of rows) {
+        const resMst = validResources.find(v => v.ResourceCode === r.ResourceCode && v.PlantCode === r.PlantCode);
+        if (!resMst) invalidResource.push(r.ResourceCode);
+        else if (resMst.Line !== r.Line) invalidLine.push(r.ResourceCode);
+        
+        const matMst = validMaterials.find(v => v.Material === r.Material);
+        if (!matMst) invalidMaterial.push(r.ResourceCode);
+        else {
+            const mapping = validMaterials.find(v => v.Material === r.Material && v.WorkCenter === r.ResourceCode);
+            if (!mapping) invalidResourceMaterialMapping.push(r.ResourceCode);
+        }
+        
+        const isSent = existingSAPData.find(v => v.ResourceCode === r.ResourceCode);
+        if (isSent) checkexistData.push(r.ResourceCode);
+    }
+
+    invalidResource = [...new Set(invalidResource)];
+    invalidLine = [...new Set(invalidLine)];
+    invalidMaterial = [...new Set(invalidMaterial)];
+    invalidResourceMaterialMapping = [...new Set(invalidResourceMaterialMapping)];
+    checkexistData = [...new Set(checkexistData)];
+
+    let message = '';
+
+    if (invalidResource.length === 0 && invalidMaterial.length === 0 && invalidResourceMaterialMapping.length === 0) {
+        if (invalidLine.length === 0) {
+            if (checkexistData.length === 0) {
+                
+                let invalidStartTime = [];
+                
+                for (const r of rows) {
+                    if (r.StopTime <= r.StartTime && r.StopTime !== '00:00:00' && r.StartTime !== '00:00:00') {
+                        invalidStartTime.push(r.ResourceCode);
+                    }
+                }
+                
+                invalidStartTime = [...new Set(invalidStartTime)];
+                
+                if (invalidStartTime.length === 0) {
+                    
+                    // Delete existing non-SAP records for this combination
+                    await executeQuery(
+                        `DELETE FROM GradeChangeData WHERE PlantCode = @pCode AND Line = @pLine AND CAST(PostingDate AS DATE) = @pDate AND (SAPStatus != 'S' OR SAPStatus IS NULL)`,
+                        [
+                            { name: 'pCode', type: sql.NVarChar, value: pCode },
+                            { name: 'pLine', type: sql.NVarChar, value: pLine },
+                            { name: 'pDate', type: sql.Date, value: pDateObj }
+                        ]
+                    );
+
+                    const formatToSQLDate = (d) => {
+                        const yyyy = d.getFullYear();
+                        const mm = String(d.getMonth() + 1).padStart(2, '0');
+                        const dd = String(d.getDate()).padStart(2, '0');
+                        return `${yyyy}-${mm}-${dd} 00:00:00`;
+                    };
+
+                    const formattedRows = rows.map(r => ({
+                        ...r,
+                        PostingDate: formatToSQLDate(r.PostingDate),
+                        CreatedOn: formatToSQLDate(r.CreatedOn)
+                    }));
+
+                    const columns = [
+                        { name: 'PlantCode',          type: sql.NVarChar(50) },
+                        { name: 'ResourceCode',       type: sql.NVarChar(50) },
+                        { name: 'PostingDate',        type: sql.NVarChar(50) },
+                        { name: 'StartTime',          type: sql.NVarChar(20) },
+                        { name: 'StopTime',           type: sql.NVarChar(20) },
+                        { name: 'Material',           type: sql.NVarChar(50) },
+                        { name: 'Duration',           type: sql.NVarChar(20) },
+                        { name: 'Line',               type: sql.NVarChar(50) },
+                        { name: 'GRUND',              type: sql.NVarChar(50) },
+                        { name: 'Remarks',            type: sql.NVarChar(30) },
+                        { name: 'CreatedBy',          type: sql.NVarChar(50) },
+                        { name: 'CreatedOn',          type: sql.NVarChar(50) }
+                    ];
+                    
+                    await executeBulkSP('dbo.BulkUploadGradeChangeExcelFromPlant', 'Data', null, formattedRows, columns);
+                    return res.json({ message: 'Data Uploaded Successfully' });
+                }
+
+                if (invalidStartTime.length > 0)
+                    message += "End Time is greater than Start Time\r\n";
+                
+                return res.json({ message });
+
+            }
+            if (checkexistData.length > 0)
+                message += "Some Record already send to SAP for same time!\r\n";
+            return res.json({ message });
+        }
+        if (invalidLine.length > 0)
+            message += "Resource is not available for selected Line!\r\n";
+        return res.json({ message });
+    }
+
+    if (invalidMaterial.length > 0) message += "Uploaded Material is not available\r\n";
+    if (invalidResource.length > 0) message += "Uploaded Resource is not available\r\n";
+    if (invalidMaterial.length === 0 && invalidResource.length === 0 && invalidResourceMaterialMapping.length > 0) {
+        message += "Uploaded Resource and Material mapping is not available\r\n";
+    }
+
+    return res.json({ message });
+
+  } catch (err) {
     console.log(err)
     next(err);
   }
@@ -461,10 +669,10 @@ async function uploadExcel(req, res, next) {
 
 // GET /api/grade-change/template — download blank Excel template
 function downloadTemplate(req, res) {
-  const headers = [{ PlantCode: '', ResourceCode: '', PostingDate: '', StartTime: '', StopTime: '', Material: '', Duration: '', Line: '' }];
+  const headers = [{ Resource: '', Material: '', StartTime: '', EndTime: '' }];
   const ws = xlsx.utils.json_to_sheet(headers);
   // Set column widths
-  ws['!cols'] = [16, 16, 14, 12, 12, 16, 12, 12].map((w) => ({ wch: w }));
+  ws['!cols'] = [16, 16, 16, 16].map((w) => ({ wch: w }));
   const wb = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(wb, ws, 'GradeChange');
   const buf = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });

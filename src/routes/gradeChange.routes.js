@@ -7,7 +7,7 @@ const upload = multer({ storage: multer.memoryStorage() });
 
 // WS endpoint (DCS systems call this)
 router.get('/', (req, res) => res.json(['Record Inserted Successfully..']));
-router.post('/', ctrl.createFromWS);
+router.post('/create-from-ws', ctrl.createFromWS);
 
 // Authenticated read endpoints
 router.get('/template',          authenticate, ctrl.downloadTemplate);

@@ -24,9 +24,9 @@ async function getMaterials(req, res, next) {
   try {
     const { plantCode } = req.query;
     const params = [];
-    let query = `SELECT DISTINCT Material, WorkCenter FROM ResourceMaterial WHERE IsActive=1`;
+    let query = `SELECT DISTINCT Material, WorkCenter FROM ResourceMaterial`;
     if (plantCode) {
-      query += ' AND PlantCode=@plant'; params.push({ name: 'plant', type: sql.NVarChar, value: plantCode });
+      query += ' WHERE PlantCode=@plant'; params.push({ name: 'plant', type: sql.NVarChar, value: plantCode });
     }
     res.json(await executeQuery(query, params));
   } catch (err) { next(err); }
@@ -110,4 +110,23 @@ async function getSections(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { getResources, getMaterials, getLines, getReasons, getStoppageTypes, getEquipment, getPlannerGroups, getSections };
+async function debugGradeChange(req, res, next) {
+  try {
+    const result = await executeQuery(`SELECT p.name AS ParameterName, t.name AS TypeName FROM sys.parameters p JOIN sys.types t ON p.user_type_id = t.user_type_id WHERE p.object_id = OBJECT_ID('dbo.BulkUploadGradeChangeExcelFromPlant')`);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = {
+  getResources,
+  getMaterials,
+  getLines,
+  getReasons,
+  getStoppageTypes,
+  getEquipment,
+  getPlannerGroups,
+  getSections,
+  debugGradeChange
+};

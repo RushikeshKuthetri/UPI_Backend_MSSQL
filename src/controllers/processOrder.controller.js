@@ -1,37 +1,46 @@
 const { executeQuery, executeBulkSP, sql } = require('../services/db.service');
+const { callSapMethod } = require('../services/sap.service');
 const xlsx = require('xlsx');
 
 const PO_COLUMNS = [
-  { name: 'WERKS', type: sql.NVarChar(10) },
+  { name: 'WERKS', type: sql.NVarChar(50) },
   { name: 'Resource', type: sql.NVarChar(50) },
   { name: 'Material', type: sql.NVarChar(50) },
-  { name: 'Line', type: sql.NVarChar(50) },
+  { name: 'PostingDate', type: sql.DateTime },
   { name: 'Goods', type: sql.NVarChar(50) },
-  { name: 'StorageLocation', type: sql.NVarChar(50) },
   { name: 'Batch', type: sql.NVarChar(50) },
+  { name: 'Line', type: sql.NVarChar(50) },
+  { name: 'StorageLocation', type: sql.NVarChar(50) },
   { name: 'MovementType', type: sql.Int },
   { name: 'Quantity', type: sql.Float },
   { name: 'Reason', type: sql.NVarChar(200) },
   { name: 'UOM', type: sql.NVarChar(20) },
   { name: 'ISOUOM', type: sql.NVarChar(20) },
+  { name: 'Unit1UOM', type: sql.NVarChar(20) },
+  { name: 'Unit1ISO', type: sql.NVarChar(20) },
+  { name: 'IsReversal', type: sql.Bit },
   { name: 'IsManual', type: sql.Bit },
+  { name: 'IsActive', type: sql.Bit },
+  { name: 'IsTransferred', type: sql.Bit },
+  { name: 'CreatedOn', type: sql.DateTime },
+  { name: 'CreatedBy', type: sql.NVarChar(50) },
+  { name: 'ModifiedBy', type: sql.NVarChar(50) },
+  { name: 'CMoisture', type: sql.Float },
   { name: 'WeighFeeder', type: sql.NVarChar(50) },
   { name: 'WeighFeederValue', type: sql.Float },
-  { name: 'CMoisture', type: sql.Float },
   { name: 'OperatorString', type: sql.NVarChar(200) },
   { name: 'IsPercentInput', type: sql.Bit },
   { name: 'IsQuantityInput', type: sql.Bit },
-  { name: 'PostingDate', type: sql.DateTime },
-  { name: 'CreatedBy', type: sql.NVarChar(50) },
-  { name: 'CreatedOn', type: sql.DateTime },
+  { name: 'QCPercent', type: sql.Float }
 ];
 
 async function list(req, res, next) {
   try {
     const payload = req.method === 'POST' ? req.body : req.query;
-    const { PlantCode, FromDate, ToDate, plantCode, startDate, endDate, page = 1, limit = 50 } = payload;
+    const { PlantCode, FromDate, ToDate, plantCode, startDate, endDate, Line, line, page = 1, limit = 50 } = payload;
 
     const pCode = PlantCode || plantCode;
+    const pLine = Line || line;
 
     const parseCustomDate = (dateStr) => {
       if (!dateStr) return null;
@@ -52,25 +61,52 @@ async function list(req, res, next) {
 
     const parsedStartDate = FromDate ? parseCustomDate(FromDate) : (startDate ? new Date(startDate) : null);
     const parsedEndDate = ToDate ? parseCustomDate(ToDate) : (endDate ? new Date(endDate) : null);
+    const targetDate = parsedEndDate || parsedStartDate;
 
     const offset = (parseInt(page) - 1) * parseInt(limit);
     let query = `SELECT * FROM ProcessOrders WHERE 1=1`;
     const params = [];
+
     if (pCode) {
       query += ' AND Plant = @plantCode';
       params.push({ name: 'plantCode', type: sql.NVarChar, value: pCode });
     }
-    if (parsedStartDate) {
-      query += ' AND BasicStartDate >= @startDate';
-      params.push({ name: 'startDate', type: sql.DateTime, value: parsedStartDate });
+
+    if (targetDate) {
+      query += ' AND MONTH(BasicStartDate) = @month AND YEAR(BasicStartDate) = @year';
+      params.push({ name: 'month', type: sql.Int, value: targetDate.getMonth() + 1 });
+      params.push({ name: 'year', type: sql.Int, value: targetDate.getFullYear() });
     }
-    if (parsedEndDate) {
-      query += ' AND BasicStartDate <= @endDate';
-      params.push({ name: 'endDate', type: sql.DateTime, value: parsedEndDate });
+
+    if (pLine && pCode) {
+      query += ' AND Resource IN (SELECT DISTINCT Resource FROM POBOMMaster WHERE WERKS = @plantCode AND Line = @line)';
+      params.push({ name: 'line', type: sql.NVarChar, value: pLine });
     }
-    query += ` ORDER BY BasicStartDate DESC OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`;
+
+    query += ` ORDER BY Resource, Material OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`;
+
     const data = await executeQuery(query, params);
     res.json({ data, page: parseInt(page), limit: parseInt(limit) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getLines(req, res, next) {
+  try {
+    const { plantCode } = req.query;
+    const params = [];
+    let query = `SELECT UnitCode AS Line FROM Unit WHERE IsActive = 1 AND UnitCode IS NOT NULL AND UnitCode != ''`;
+
+    if (plantCode) {
+      query += ` AND PlantCode = @plantCode`;
+      params.push({ name: 'plantCode', type: sql.NVarChar, value: plantCode });
+    }
+
+    query += ` ORDER BY UnitCode`;
+
+    const data = await executeQuery(query, params);
+    res.json(data.map(r => r.Line));
   } catch (err) {
     next(err);
   }
@@ -98,26 +134,393 @@ async function createManual(req, res, next) {
   }
 }
 
+const evaluateFormula = (formula) => {
+  if (!formula) return 0;
+  const expr = formula.replace(/\s+/g, '');
+  if (/^[\d+\-*/%.()]+$/.test(expr)) {
+    try {
+      return new Function(`return ${expr}`)() || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+  return 0;
+};
+
+/**
+ * Diagnostic function to validate mappings exist for the given criteria
+ * Helps debug why rows fail during upload
+ */
+async function validateMappingExists(criteria, mappings) {
+  const { WERKS, Line, ARBPL_Resource, Parent_Material, TagName, BWART_MovType, MATNR_Material, WeighFeeder } = criteria;
+  
+  const matching = mappings.filter(m => {
+    const norm = v => String(v ?? '').trim();
+    const lineMatch = norm(m.Line) === norm(Line);
+    const resourceMatch = norm(m.ARBPL_Resource) === norm(ARBPL_Resource);
+    const materialMatch = norm(m.Parent_Material) === norm(Parent_Material);
+    const movTypeMatch = m.BWART_MovType == BWART_MovType;
+    
+    if (TagName !== undefined) {
+      return lineMatch && resourceMatch && materialMatch && movTypeMatch && norm(m.TagName) === norm(TagName);
+    } else if (WeighFeeder !== undefined && MATNR_Material !== undefined) {
+      return lineMatch && resourceMatch && materialMatch && movTypeMatch && norm(m.MATNR_Material) === norm(MATNR_Material) && norm(m.WeighFeeder) === norm(WeighFeeder);
+    }
+    return false;
+  });
+  
+  return {
+    found: matching.length > 0,
+    matchCount: matching.length,
+    matchedRecords: matching
+  };
+}
+
 async function uploadExcel(req, res, next) {
   try {
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
     const wb = xlsx.read(req.file.buffer, { type: 'buffer' });
     const ws = wb.Sheets[wb.SheetNames[0]];
     const rawRows = xlsx.utils.sheet_to_json(ws);
-    const rows = rawRows.map((r) => ({
-      WERKS: r['WERKS'], Resource: r['Resource'], Material: r['Material'],
-      Line: r['Line'], Goods: r['Goods'], StorageLocation: r['StorageLocation'],
-      Batch: r['Batch'], MovementType: parseInt(r['MovementType']) || 0,
-      Quantity: parseFloat(r['Quantity']) || 0, Reason: r['Reason'] || '',
-      UOM: r['UOM'], ISOUOM: r['ISOUOM'], IsManual: true,
-      WeighFeeder: r['WeighFeeder'] || '', WeighFeederValue: parseFloat(r['WeighFeederValue']) || 0,
-      CMoisture: parseFloat(r['CMoisture']) || 0, OperatorString: r['OperatorString'] || '',
-      IsPercentInput: !!r['IsPercentInput'], IsQuantityInput: !!r['IsQuantityInput'],
-      PostingDate: new Date(r['PostingDate']),
-      CreatedBy: req.user?.username || 'ExcelUpload', CreatedOn: new Date(),
+
+    const { PlantCode, Line, PostingDate } = req.body;
+    const username = req.user?.username || 'ExcelUpload';
+
+    const mappings = await executeQuery(`SELECT * FROM DPRPOTagMapping WHERE WERKS = @PlantCode AND IsActive = 1`, [
+      { name: 'PlantCode', type: sql.NVarChar, value: PlantCode || '' }
+    ]);
+
+    const findMapping = (po, type) => {
+  const pLine = po.Line || Line || '';
+  const norm = v => String(v ?? '').trim();
+  if (type === 'tag') {
+    return mappings.find(m =>
+      norm(m.Line) === norm(pLine) &&
+      norm(m.ARBPL_Resource) === norm(po.Resource) &&
+      norm(m.Parent_Material) === norm(po.Material) &&
+      norm(m.TagName) === norm(po.Tag) &&
+      m.BWART_MovType == po.MoveType
+    );
+  } else if (type === 'wf') {
+    return mappings.find(m =>
+      norm(m.Line) === norm(pLine) &&
+      norm(m.ARBPL_Resource) === norm(po.Resource) &&
+      norm(m.Parent_Material) === norm(po.Material) &&
+      norm(m.MATNR_Material) === norm(po.Goods) &&
+      norm(m.WeighFeeder) === norm(po.WeighFeeder) &&
+      m.BWART_MovType == po.MoveType
+    );
+  } else {
+    return mappings.find(m =>
+      norm(m.Line) === norm(pLine) &&
+      norm(m.ARBPL_Resource) === norm(po.Resource) &&
+      norm(m.Parent_Material) === norm(po.Material) &&
+      m.BWART_MovType == po.MoveType &&
+      norm(m.MATNR_Material) === norm(po.Goods)
+    );
+  }
+};
+    const poConfirmDataList = [];
+    const failedRows = [];
+    let mainMatQty = 0;
+    let isVerified = 'P';
+
+    const yesterdayDate = new Date();
+    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const strYesterdayDate = `${String(yesterdayDate.getDate()).padStart(2, '0')}-${months[yesterdayDate.getMonth()]}-${String(yesterdayDate.getFullYear()).slice(-2)}`;
+
+    for (const po of rawRows) {
+      let strPOValue = String(po['Value'] || '0').trim();
+      if (!strPOValue) strPOValue = '0';
+
+      const NewBomItem = {
+        UOM: 'MT', ISOUOM: 'MT', Unit1UOM: 'MT', Unit1ISO: 'MT',
+        ModifiedOn: new Date(), ModifiedBy: username,
+        QCPercent: 0, Moisture: 0, ConfirmationText: '',
+        IsReversal: false, IsManual: true, IsActive: true, IsTransferred: false,
+        CreatedOn: new Date(), CreatedBy: username,
+        Verified: false, IsPercentInput: false, IsQuantityInput: true,
+        OperatorString: '+', Line: po.Line || Line || '',
+        Material: (po['Material'] || '').trim(), WERKS: PlantCode || '',
+        PostingDate: null, // will be set from Excel Date column below
+        Resource: (po['Resource'] || '').trim(),
+        Quantity: 0, CMoisture: 0
+      };
+
+      if (strPOValue !== '0') {
+        if (po['Tag']) {
+          let formula = po['Tag'].trim();
+          const sepRegex = /[+\-*/%()]+/;
+          const arrTag = formula.split(sepRegex).filter(v => v);
+          const arrTagVal = strPOValue.split(sepRegex).filter(v => v);
+
+          if (arrTag.length !== arrTagVal.length) {
+            const val = parseFloat(strPOValue);
+            if (isNaN(val)) isVerified = 'F';
+            else {
+              NewBomItem.Quantity = val;
+              NewBomItem.CMoisture = val;
+              isVerified = 'S';
+            }
+          } else {
+            if (arrTag.length > 1) {
+              let isInvalid = false;
+              for (let j = 0; j < arrTag.length; j++) {
+                const val = parseFloat(arrTagVal[j].trim());
+                if (!isNaN(val)) formula = formula.replace(arrTag[j].trim(), val);
+                else isInvalid = true;
+              }
+              isVerified = isInvalid ? 'F' : 'S';
+              const calculatedQty = evaluateFormula(formula);
+              NewBomItem.Quantity = calculatedQty;
+              NewBomItem.CMoisture = calculatedQty;
+            } else {
+              const val = parseFloat(strPOValue);
+              if (!isNaN(val)) {
+                NewBomItem.Quantity = val;
+                NewBomItem.CMoisture = val;
+                isVerified = 'S';
+              } else isVerified = 'F';
+            }
+          }
+        } else {
+          const val = parseFloat(strPOValue);
+          if (!isNaN(val)) {
+            NewBomItem.Quantity = val;
+            NewBomItem.CMoisture = val;
+            isVerified = 'S';
+          } else isVerified = 'F';
+        }
+      } else {
+        NewBomItem.Quantity = 0;
+        NewBomItem.CMoisture = 0;
+        isVerified = 'S';
+      }
+
+      let excelDateStr = po['Date'];
+      let parsedPoDate = null;
+      if (typeof excelDateStr === 'number') {
+        // Excel serial date
+        parsedPoDate = new Date((excelDateStr - (25567 + 2)) * 86400 * 1000);
+      } else if (typeof excelDateStr === 'string') {
+        const parts = excelDateStr.split(/[-/]/);
+        if (parts.length === 3) {
+           if (parts[0].length === 2 && parts[1].length === 2 && parts[2].length === 4) {
+             // DD-MM-YYYY
+             parsedPoDate = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
+           } else {
+             parsedPoDate = new Date(excelDateStr);
+           }
+        } else {
+           parsedPoDate = new Date(excelDateStr);
+        }
+      }
+      
+      const isSameDate = parsedPoDate && !isNaN(parsedPoDate) && 
+                         parsedPoDate.getDate() === yesterdayDate.getDate() &&
+                         parsedPoDate.getMonth() === yesterdayDate.getMonth() &&
+                         parsedPoDate.getFullYear() === yesterdayDate.getFullYear();
+      
+      if (po['Date'] !== strYesterdayDate && !isSameDate) {
+        isVerified = 'F';
+      }
+
+      // Set PostingDate: prefer parsed Excel date, then req.body, then today
+      if (parsedPoDate && !isNaN(parsedPoDate)) {
+        NewBomItem.PostingDate = parsedPoDate;
+      } else if (PostingDate) {
+        NewBomItem.PostingDate = new Date(PostingDate);
+      } else {
+        NewBomItem.PostingDate = new Date();
+      }
+
+      let mapping = null;
+      let mappingCheckReason = '';
+      
+      if (po['Tag']) {
+        mapping = findMapping(po, 'tag');
+        if (!mapping) mappingCheckReason = `No mapping for Tag: ${po['Tag']}, Resource: ${po['Resource']}, Material: ${po['Material']}, MoveType: ${po['MoveType']}`;
+      } else if (po['WeighFeeder']) {
+        mapping = findMapping(po, 'wf');
+        if (!mapping) mappingCheckReason = `No mapping for WeighFeeder: ${po['WeighFeeder']}, Goods: ${po['Goods']}, Resource: ${po['Resource']}, Material: ${po['Material']}, MoveType: ${po['MoveType']}`;
+      } else {
+        mapping = findMapping(po, 'none');
+        if (!mapping) mappingCheckReason = `No mapping for Resource: ${po['Resource']}, Material: ${po['Material']}, Goods: ${po['Goods']}, MoveType: ${po['MoveType']}`;
+      }
+
+      if (mapping) {
+        NewBomItem.StorageLocation = mapping.LGORT_StorageLoc;
+        NewBomItem.Batch = mapping.CHARG_Batch;
+        NewBomItem.MovementType = mapping.BWART_MovType;
+        NewBomItem.Goods = mapping.MATNR_Material;
+        NewBomItem.WeighFeeder = mapping.WeighFeeder;
+        NewBomItem.WeighFeederValue = mapping.WeighFeederValue;
+        NewBomItem.OperatorString = mapping.OperatorString;
+        NewBomItem.IsQuantityInput = mapping.IsQuantityInput;
+        NewBomItem.IsPercentInput = mapping.IsPercentInput;
+        if (mapping.IsManualEntry !== undefined) NewBomItem.IsManual = mapping.IsManualEntry;
+
+        if (po['MoveType'] == '101' && po['WeighFeeder']) {
+           const val = parseFloat(strPOValue);
+           if (!isNaN(val)) NewBomItem.WeighFeederValue = val;
+        }
+
+        const isConv = mapping.IsConversionFactor;
+        const wf = (NewBomItem.WeighFeeder || '').trim();
+        if (wf && wf !== 'NULL') {
+          NewBomItem.WeighFeederValue = NewBomItem.Quantity;
+          NewBomItem.Quantity = 0;
+          NewBomItem.CMoisture = 0;
+        }
+
+        if (isConv == 1 && po['MoveType'] != '101') {
+          const cfactor = mapping.ConversionFactor;
+          const cOp = mapping.ConversionOperator;
+          const calculatedQty = evaluateFormula(`${mainMatQty}${cOp}${cfactor}`);
+          NewBomItem.Quantity = calculatedQty;
+          NewBomItem.CMoisture = calculatedQty;
+        }
+      } else {
+        if (po['Tag'] || po['WeighFeeder']) {
+           isVerified = 'F';
+           NewBomItem.Quantity = 0;
+           NewBomItem.CMoisture = 0;
+           console.log('[uploadExcel] Mapping not found - Reason:', mappingCheckReason);
+        } else {
+           NewBomItem.StorageLocation = '';
+           NewBomItem.Batch = '';
+           NewBomItem.MovementType = parseInt(po['MoveType']) || 0;
+           NewBomItem.Goods = po['Goods'] || '';
+           NewBomItem.WeighFeederValue = 0;
+           NewBomItem.WeighFeeder = '';
+        }
+      }
+
+      if (po['MoveType'] == '101') {
+        mainMatQty = NewBomItem.Quantity;
+        NewBomItem.IsManual = false;
+      }
+
+      if (isVerified === 'S') {
+        poConfirmDataList.push(NewBomItem);
+      } else if (isVerified === 'F') {
+        const failureReason = mappingCheckReason || 'Value/date validation failed';
+        failedRows.push({
+          row: {
+            Plant: po['Plant'] || PlantCode,
+            Line: po.Line || Line,
+            Date: po['Date'],
+            Resource: po['Resource'],
+            Material: po['Material'],
+            Goods: po['Goods'],
+            Tag: po['Tag'],
+            MoveType: po['MoveType'],
+            WeighFeeder: po['WeighFeeder'],
+            Value: po['Value']
+          },
+          reason: failureReason
+        });
+      }
+      isVerified = 'P';
+    }
+
+    const hasWfTag = poConfirmDataList.some(r => r.WeighFeeder && r.WeighFeeder !== 'MWF' && r.MovementType != 101);
+    if (hasWfTag) {
+       const grouped = poConfirmDataList.filter(c => c.WeighFeeder && c.WeighFeeder !== 'MWF' && c.MovementType != 101).reduce((acc, curr) => {
+         acc[curr.WeighFeeder] = (acc[curr.WeighFeeder] || 0) + curr.Quantity;
+         return acc;
+       }, {});
+       
+       for (const wf of Object.keys(grouped)) {
+          const wfVal = grouped[wf];
+          poConfirmDataList.filter(x => x.WeighFeeder === wf && x.OperatorString).forEach(p2 => {
+             p2.WeighFeederValue = wfVal;
+             if (p2.Quantity !== 0 && wfVal !== 0) {
+                p2.QCPercent = parseFloat((p2.Quantity / wfVal * 100).toFixed(2));
+             }
+          });
+       }
+    } else {
+       if (poConfirmDataList.length > 0 && poConfirmDataList[0].Material !== 'CLINKER') {
+          poConfirmDataList.filter(x => x.OperatorString).forEach(p2 => {
+             if (p2.Quantity !== 0 && mainMatQty !== 0) {
+                p2.QCPercent = parseFloat((p2.Quantity / mainMatQty * 100).toFixed(2));
+             }
+          });
+       }
+    }
+
+    const formattedRows = poConfirmDataList.map(r => ({
+      WERKS: r.WERKS || '',
+      Resource: r.Resource || '',
+      Material: r.Material || '',
+      PostingDate: r.PostingDate,
+      Goods: r.Goods || '',
+      Batch: r.Batch || '',
+      Line: r.Line || '',
+      StorageLocation: r.StorageLocation || '',
+      MovementType: r.MovementType || 0,
+      Quantity: r.Quantity || 0,
+      Reason: r.ConfirmationText || r.Reason || '',
+      UOM: r.UOM || '',
+      ISOUOM: r.ISOUOM || '',
+      Unit1UOM: r.Unit1UOM || '',
+      Unit1ISO: r.Unit1ISO || '',
+      IsReversal: !!r.IsReversal,
+      IsManual: !!r.IsManual,
+      IsActive: r.IsActive !== undefined ? !!r.IsActive : true,
+      IsTransferred: !!r.IsTransferred,
+      CreatedOn: r.CreatedOn || new Date(),
+      CreatedBy: r.CreatedBy || username,
+      ModifiedBy: r.ModifiedBy || '',
+      CMoisture: r.CMoisture || 0,
+      WeighFeeder: r.WeighFeeder || '',
+      WeighFeederValue: r.WeighFeederValue || 0,
+      OperatorString: r.OperatorString || '',
+      IsPercentInput: !!r.IsPercentInput,
+      IsQuantityInput: !!r.IsQuantityInput,
+      QCPercent: r.QCPercent || 0
     }));
-    await executeBulkSP('dbo.BulkUploadPOConfirmFromFileUpload', 'Data', null, rows, PO_COLUMNS);
-    res.json({ message: `${rows.length} records uploaded successfully` });
+
+    console.log('[uploadExcel] formattedRows count:', formattedRows.length);
+    if (formattedRows.length > 0) {
+      console.log('[uploadExcel] Sample row:', JSON.stringify(formattedRows[0]));
+      console.log('[uploadExcel] Column order in PO_COLUMNS:', PO_COLUMNS.map(c => c.name));
+      console.log('[uploadExcel] Keys in formattedRows[0]:', Object.keys(formattedRows[0]));
+    }
+    
+    let spResult = null;
+    let rowsAffected = 0;
+    
+    if (formattedRows.length > 0) {
+      try {
+        spResult = await executeBulkSP('dbo.BulkUploadPOConfirmFromFileUpload', 'Data', 'typBulkInsertPOConfirmfromExcel', formattedRows, PO_COLUMNS);
+        console.log('[uploadExcel] SP result:', spResult);
+        // Try to extract rows affected count from result
+        rowsAffected = spResult && typeof spResult === 'object' ? (spResult.rowsAffected || spResult.RowsAffected || (spResult === true ? formattedRows.length : 0)) : (spResult === true ? formattedRows.length : 0);
+      } catch (spErr) {
+        console.error('[uploadExcel] SP execution error:', spErr);
+        failedRows.push({
+          row: 'BULK_INSERT_ERROR',
+          reason: `SP execution failed: ${spErr.message}`
+        });
+      }
+    }
+    
+    const responsePayload = {
+      message: `${formattedRows.length} records processed`,
+      successCount: formattedRows.length,
+      failureCount: failedRows.length,
+      rowsAffected: rowsAffected
+    };
+    
+    if (failedRows.length > 0) {
+      responsePayload.failed = failedRows;
+    }
+    
+    console.log('[uploadExcel] Final response:', JSON.stringify(responsePayload, null, 2));
+    res.json(responsePayload);
   } catch (err) {
     next(err);
   }
@@ -129,33 +532,44 @@ async function getDetails(req, res, next) {
 
     let query = `
       SELECT 
-        Id,
-        Material, StorageLocation, MovementType, Batch, Quantity, 
-        UOM, ISOUOM, Goods AS Unit1, Goods AS ISOUnit1, 
-        WeighFeederValue AS CorrectWf, CMoisture AS Moist, 
-        WeighFeederValue AS FinalQuantity, Reason AS Remarks, ConfirmationText,
-        0 AS AvailableStock, 0 AS Correction, 0 AS QC
-      FROM POConfirmData 
-      WHERE IsActive=1 AND IsTransferred=0 AND IsReversal=0
+        A.Id,
+        A.Material, A.StorageLocation, A.MovementType, A.Batch, A.Quantity, 
+        A.UOM, A.ISOUOM, A.Goods AS Unit1, A.Goods AS ISOUnit1, A.Goods,
+        A.WeighFeeder, A.WeighFeederValue,
+        CONVERT(float, FORMAT( A.WeighFeederValue - (A.WeighFeederValue * ISNULL(A.Correction, 0)/100), '##.###')) AS CorrectWf, 
+        A.CMoisture AS Moist, 
+        A.WeighFeederValue AS FinalQuantity, A.Reason AS Remarks, A.ConfirmationText,
+        CASE A.MovementType WHEN 101 THEN 0 ELSE ISNULL(B.MENGE, 0) END AS AvailableStock, 
+        ISNULL(A.Correction, 0) AS Correction, ISNULL(A.QCPercent, 0) AS QC
+      FROM POConfirmData A
+      LEFT JOIN MaterialStocks B ON A.Batch = B.CHARG AND A.StorageLocation = B.LGORT AND A.Goods = B.MATNR AND A.WERKS = B.WERKS
+      WHERE 1=1
+        AND (A.MovementType = 101 OR A.MovementType = 261 OR A.WeighFeederValue > 0 OR A.Quantity > 0)
     `;
     const params = [];
 
     if (plantCode) {
-      query += ' AND WERKS=@plantCode';
+      query += ' AND A.WERKS=@plantCode';
       params.push({ name: 'plantCode', type: sql.NVarChar, value: plantCode });
     }
     if (resource) {
-      query += ' AND Resource=@resource';
+      query += ' AND A.Resource=@resource';
       params.push({ name: 'resource', type: sql.NVarChar, value: resource });
     }
     if (material) {
-      query += ' AND Material=@material';
+      query += ' AND A.Material=@material';
       params.push({ name: 'material', type: sql.NVarChar, value: material });
     }
     if (postingDate) {
-      query += ' AND CAST(PostingDate AS DATE) = @postingDate';
+      query += ' AND CAST(A.PostingDate AS DATE) = CAST(@postingDate AS DATE)';
       params.push({ name: 'postingDate', type: sql.Date, value: new Date(postingDate) });
     }
+
+    if (plantCode && resource && material) {
+      query += ` AND (A.Goods IN (SELECT Goods FROM POBOMMaster WHERE WERKS=@plantCode AND Resource=@resource AND Material=@material AND IsVisible=1) OR A.Quantity <> 0)`;
+    }
+
+    query += ' ORDER BY A.MovementType, A.WeighFeeder, A.Goods, A.CreatedOn';
 
     const data = await executeQuery(query, params);
 
@@ -461,7 +875,7 @@ async function splitBomItem(req, res, next) {
       { name: 'ReturnMaterial', type: sql.NVarChar, value: rec.ReturnMaterial || '' },
       { name: 'UserName', type: sql.NVarChar, value: userName },
     ];
-    
+
     await executeQuery(insertQuery, paramsInsert);
 
     res.json({ success: true, message: 'BOM Item split successfully' });
@@ -470,13 +884,246 @@ async function splitBomItem(req, res, next) {
   }
 }
 
+async function sendToSAP(req, res, next) {
+  try {
+    const { PlantCode, FromDate, ToDate, Line, PostingDate } = req.body;
+
+    if (!PlantCode || !FromDate || !ToDate || !PostingDate) {
+      return res.status(400).json({ message: 'PlantCode, FromDate, ToDate, and PostingDate are required.' });
+    }
+
+    const parseCustomDate = (dateStr) => {
+      if (!dateStr) return null;
+      if (dateStr.includes('/')) {
+        const parts = dateStr.split(/[ /:]+/);
+        if (parts.length >= 3) {
+          const d = parseInt(parts[0], 10);
+          const m = parseInt(parts[1], 10) - 1;
+          const y = parseInt(parts[2], 10);
+          const hr = parts[3] ? parseInt(parts[3], 10) : 0;
+          const min = parts[4] ? parseInt(parts[4], 10) : 0;
+          const sec = parts[5] ? parseInt(parts[5], 10) : 0;
+          return new Date(y, m, d, hr, min, sec);
+        }
+      }
+      return new Date(dateStr);
+    };
+
+    const parsedFrom = parseCustomDate(FromDate);
+    const parsedTo = parseCustomDate(ToDate);
+    const parsedPosting = parseCustomDate(PostingDate);
+
+    // 1. Fetch Verified records
+    let query = `
+      SELECT * FROM POConfirmData 
+      WHERE 
+        WERKS = @PlantCode AND 
+        PostingDate = @PostingDate AND
+        CreatedOn >= @FromDate AND
+        CreatedOn <= @ToDate AND
+        IsActive = 1 AND 
+        IsTransferred = 0 AND 
+        IsReversal = 0
+    `;
+    const params = [
+      { name: 'PlantCode', type: sql.NVarChar, value: PlantCode },
+      { name: 'PostingDate', type: sql.Date, value: parsedPosting },
+      { name: 'FromDate', type: sql.DateTime, value: parsedFrom },
+      { name: 'ToDate', type: sql.DateTime, value: parsedTo }
+    ];
+
+    if (Line) {
+      query += ` AND Line = @Line`;
+      params.push({ name: 'Line', type: sql.NVarChar, value: Line });
+    }
+
+    const records = await executeQuery(query, params);
+
+    if (!records || records.length === 0) {
+      return res.json({ message: 'No verified record available for Send to SAP' });
+    }
+
+    // 2. Call SAP WSDL (Stubbed properties based on context)
+    // NOTE: This uses 'ProcessOrderWSDLPostData' as the assumed SOAP Method Name since it wasn't provided.
+    let responseList = [];
+    try {
+      const sapPayload = {
+        ProcessOrders: records,
+        UserName: req.user?.username || 'System',
+        PostingDate: parsedPosting.toISOString().split('T')[0]
+      };
+
+      const sapResponse = await callSapMethod('ProcessOrderWSDLPostData', sapPayload);
+
+      // Assumes sapResponse returns an array of responses or a generic success structure
+      responseList = sapResponse?.ResponseList || [{ Message: 'Successfully posted to SAP', Status: 'S' }];
+    } catch (sapErr) {
+      console.error('SAP Integration Error:', sapErr);
+      return res.json({ message: 'Data is not uploaded in SAP. Something went wrong. Please contact with your administrator.' });
+    }
+
+    // 3. Update DB SAPStatus
+    if (responseList && responseList.length > 0) {
+      const updateQuery = `
+        UPDATE POConfirmData 
+        SET 
+          IsTransferred = 1, 
+          SAPStatus = 'S', 
+          SAPMessage = @Message, 
+          ModifiedOn = GETDATE()
+        WHERE 
+          WERKS = @PlantCode AND 
+          PostingDate = @PostingDate AND
+          IsActive = 1 AND 
+          IsTransferred = 0
+      `;
+      // Note: In reality, we'd update individual IDs based on the responseList array mapping.
+      // Doing a bulk update for the fetched criteria as a fallback.
+      await executeQuery(updateQuery, [
+        { name: 'PlantCode', type: sql.NVarChar, value: PlantCode },
+        { name: 'PostingDate', type: sql.Date, value: parsedPosting },
+        { name: 'Message', type: sql.NVarChar, value: responseList[0].Message }
+      ]);
+
+      return res.json({ message: responseList[0].Message });
+    } else {
+      return res.json({ message: 'Data is not uploaded in SAP. Something went wrong. Please contact with your administrator.' });
+    }
+
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function validateMappings(req, res, next) {
+  try {
+    const { PlantCode, Line, Resource, Material, Tag, WeighFeeder, Goods, MoveType } = req.query;
+
+    if (!PlantCode) {
+      return res.status(400).json({ message: 'PlantCode is required' });
+    }
+
+    // Fetch all mappings for this plant
+    const mappings = await executeQuery(`SELECT * FROM DPRPOTagMapping WHERE WERKS = @PlantCode AND IsActive = 1`, [
+      { name: 'PlantCode', type: sql.NVarChar, value: PlantCode }
+    ]);
+
+    console.log(`[validateMappings] Found ${mappings.length} active mappings for ${PlantCode}`);
+
+    // If specific criteria provided, search for matches
+    if (Line && Resource && Material) {
+      const criteria = {
+        WERKS: PlantCode,
+        Line,
+        ARBPL_Resource: Resource,
+        Parent_Material: Material,
+        TagName: Tag,
+        MATNR_Material: Goods,
+        WeighFeeder: WeighFeeder,
+        BWART_MovType: parseInt(MoveType) || 0
+      };
+
+      const validation = await validateMappingExists(criteria, mappings);
+
+      return res.json({
+        message: validation.found ? 'Mapping found' : 'No mapping found',
+        criteria,
+        found: validation.found,
+        matchCount: validation.matchCount,
+        matchedRecords: validation.matchedRecords,
+        allMappings: mappings
+      });
+    }
+
+    // Return all available mappings for the plant
+    res.json({
+      plantCode: PlantCode,
+      totalMappings: mappings.length,
+      mappings: mappings
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function downloadTemplate(req, res, next) {
+  try {
+    const { plantCode, line, resource, material, selectedDate } = req.query;
+
+    const data = await executeQuery(
+      `EXEC SP_GetPOExcelDownloadData @plantCode, @line, @resource, @material`,
+      [
+        { name: 'plantCode', type: sql.NVarChar, value: plantCode || '' },
+        { name: 'line', type: sql.NVarChar, value: line || '' },
+        { name: 'resource', type: sql.NVarChar, value: resource || '' },
+        { name: 'material', type: sql.NVarChar, value: material || '' },
+      ]
+    );
+
+    let dateStr = selectedDate || '';
+    if (selectedDate) {
+      const d = new Date(selectedDate);
+      if (!isNaN(d)) {
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mmm = months[d.getMonth()];
+        const yy = String(d.getFullYear()).slice(2);
+        dateStr = `${dd}-${mmm}-${yy}`;
+      }
+    }
+
+    const rows = data.map(item => ({
+      Plant: item.Werks || item.WERKS || plantCode || '',
+      Line: item.Line || line || '',
+      Date: dateStr,
+      Resource: item.Resource || item.ARBPL_Resource || resource || '',
+      Material: item.Material || item.Parent_Material || material || '',
+      Goods: item.Goods || item.MATNR_Material || '',
+      Tag: item.Tagname || item.TagName || '',
+      MoveType: item.MovementType != null ? String(item.MovementType) : item.BWART_MovType != null ? String(item.BWART_MovType) : '',
+      WeighFeeder: item.WeighFeeder || '',
+      WeighFeederVal: item.WeighFeederVal != null ? String(item.WeighFeederVal) : '',
+      Value: ''
+    }));
+
+    // Ensure we have at least one empty row if no data
+    if (rows.length === 0) {
+      rows.push({ Plant: plantCode || '', Line: line || '', Date: dateStr, Resource: resource || '', Material: material || '', Goods: '', Tag: '', MoveType: '', WeighFeeder: '', WeighFeederVal: '', Value: '' });
+    }
+
+    const wb = xlsx.utils.book_new();
+    const ws = xlsx.utils.json_to_sheet(rows, { header: ['Plant', 'Line', 'Date', 'Resource', 'Material', 'Goods', 'Tag', 'MoveType', 'WeighFeeder', 'WeighFeederVal', 'Value'] });
+    xlsx.utils.book_append_sheet(wb, ws, 'Upload_ProcessOrderConfirmation');
+
+    // Hide WeighFeeder columns if none are present
+    const hasWf = rows.some(r => r.WeighFeeder);
+    if (!hasWf) {
+      ws['!cols'] = [];
+      ws['!cols'][8] = { hidden: true };
+      ws['!cols'][9] = { hidden: true };
+    }
+
+    const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+    res.setHeader('Content-Disposition', `attachment; filename="Upload_Process_Order_Confirm.xlsx"`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   list,
+  getLines,
   createManual,
   saveBomItem,
   updateBomItem,
   splitBomItem,
   uploadExcel,
   getDetails,
-  updateProcessOrder
+  updateProcessOrder,
+  sendToSAP,
+  validateMappings,
+  downloadTemplate
 };

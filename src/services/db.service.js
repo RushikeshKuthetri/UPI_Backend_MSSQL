@@ -23,7 +23,7 @@ async function executeStoredProcedure(spName, params = []) {
 async function executeBulkSP(spName, paramName, tvpTypeName, rows, columns) {
   const pool = await getPool();
   const request = pool.request();
-  const table = new sql.Table();
+  const table = new sql.Table(tvpTypeName || undefined);
   table.create = false;
   for (const col of columns) {
     table.columns.add(col.name, col.type, col.options || {});

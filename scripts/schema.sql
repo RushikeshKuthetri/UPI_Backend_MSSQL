@@ -686,7 +686,7 @@ IF OBJECT_ID('dbo.BulkUploadPOConfirmFromFileUpload') IS NOT NULL DROP PROCEDURE
 GO
 CREATE PROCEDURE dbo.BulkUploadPOConfirmFromFileUpload @Data dbo.POConfirmFromPlantType READONLY AS
 BEGIN
-    INSERT INTO ProcessOrderConfirmData(WERKS,Resource,Material,Line,Goods,StorageLocation,Batch,MovementType,Quantity,Reason,UOM,ISOUOM,IsManual,WeighFeeder,WeighFeederValue,CMoisture,OperatorString,IsPercentInput,IsQuantityInput,PostingDate,CreatedBy,CreatedOn)
+    INSERT INTO POConfirmData(WERKS,Resource,Material,Line,Goods,StorageLocation,Batch,MovementType,Quantity,Reason,UOM,ISOUOM,IsManual,WeighFeeder,WeighFeederValue,CMoisture,OperatorString,IsPercentInput,IsQuantityInput,PostingDate,CreatedBy,CreatedOn)
     SELECT WERKS,Resource,Material,Line,Goods,StorageLocation,Batch,MovementType,Quantity,Reason,UOM,ISOUOM,IsManual,WeighFeeder,WeighFeederValue,CMoisture,OperatorString,IsPercentInput,IsQuantityInput,PostingDate,CreatedBy,CreatedOn FROM @Data;
 END
 GO
